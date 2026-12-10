@@ -1,0 +1,44 @@
+title "AlkuGram"
+meta analytics = "settings.alkugram.page"
+meta ready = "data"
+meta backKeyPassThrough = true
+meta swipeBackUsesDistanceThreshold = true
+
+import alkugram
+import ui
+
+state page = ""
+state picking = ""
+state data = ["ready": false, "title": "", "rows": [], "footer": ""] from alkugram.settings(page)
+
+on toggle(id) { alkugram.toggle(id) }
+on select(id) { picking = id; ui.menu("pick", alkugram.options(id)) }
+on pick(value) { alkugram.choose(picking, value) }
+
+component InfoSwitchRow(title, info, on, id) {
+    HStack(spacing: 12) {
+        VStack(spacing: 2, alignment: .leading) {
+            RowTitle(text: title)
+            if info != "" { Text(info).font(.caption).color(.listGray).lineLimit(3) }
+        }.fillWidth()
+        RowSwitch(on: on, enabled: true, controlled: false)
+    }.padding(h: 14, v: 9).frame(minHeight: 40).fillWidth().pressColor(.highlight).onTap { emit("toggle", id) }.id(id)
+}
+
+SettingsScreen {
+    if data.ready {
+        SectionGap()
+        Card {
+            for row in data.rows key row.id {
+                if !row.first { RowSeparator() }
+                if row.kind == "toggle" {
+                    InfoSwitchRow(title: row.title, info: row.info, on: row.on, id: row.id)
+                } else {
+                    SelectorRow(title: row.title, value: row.value, id: row.id)
+                }
+            }
+        }
+        if data.footer != "" { Footer(text: data.footer) }
+        SectionGap()
+    }
+}

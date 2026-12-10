@@ -1,0 +1,36 @@
+title "AlkuGram"
+meta analytics = "settings.alkugram"
+meta ready = "data"
+meta backKeyPassThrough = true
+meta swipeBackUsesDistanceThreshold = true
+
+import alkugram
+
+state data = ["ready": false, "pages": [], "version": ""] from alkugram.settings("")
+
+on open(id) { alkugram.open(id) }
+
+component CategoryRow(title, summary, id) {
+    HStack(spacing: 12) {
+        VStack(spacing: 2, alignment: .leading) {
+            RowTitle(text: title)
+            Text(summary).font(.caption).color(.listGray).lineLimit(2)
+        }.fillWidth()
+        Image("next")
+    }.padding(h: 14, v: 9).frame(minHeight: 40).fillWidth().pressColor(.highlight).tapOnPress().onTap { emit("open", id) }.id(id)
+}
+
+SettingsScreen {
+    if data.ready {
+        SectionGap()
+        Card {
+            for page in data.pages key page.id {
+                if !page.first { RowSeparator() }
+                CategoryRow(title: page.title, summary: page.summary, id: page.id)
+            }
+        }
+        SectionGap()
+        Footer(text: data.version)
+        SectionGap()
+    }
+}

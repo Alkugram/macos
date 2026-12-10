@@ -1,0 +1,69 @@
+diff --git a/submodules/MetalEngine/Package.swift b/submodules/MetalEngine/Package.swift
+index 071ffd3a4c..1640c46550 100644
+--- a/submodules/MetalEngine/Package.swift
++++ b/submodules/MetalEngine/Package.swift
+@@ -25,7 +25,6 @@ let package = Package(
+             name: "MetalEngine",
+             dependencies: [.product(name: "ShelfPack", package: "ShelfPack", condition: nil),
+                            .product(name: "SharedCore", package: "SharedCore")],
+-            path: "Sources/",
+-            resources: [.copy("MetalEngineShaders.metal")]),
++            path: "Sources/"),
+     ]
+ )
+diff --git a/submodules/TelegramCore/Package.swift b/submodules/TelegramCore/Package.swift
+index 9b1878067a..ea0dbe93b6 100644
+--- a/submodules/TelegramCore/Package.swift
++++ b/submodules/TelegramCore/Package.swift
+@@ -54,7 +54,7 @@ let package = Package(
+                            .product(name: "LeanSyncCoreC", package: "LeanSyncCore", condition: nil)],
+             path: "Sources",
+             swiftSettings: [
+-                .unsafeFlags(["-warnings-as-errors"]),
++                .unsafeFlags(["-warnings-as-errors", "-Wwarning", "ImplicitStrongCapture"]),
+                 .define("TELEGRAM_NEWS_FEED_API"),
+                 .define("TELEGRAM_BOT_PROFILE_WIDGET_API"),
+             ]),
+diff --git a/submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift b/submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift
+index 52a6edee29..ae549c54bd 100644
+--- a/submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift
++++ b/submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift
+@@ -766,7 +766,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
+     }
+ }
+ 
+-private let sharedQueue = Queue()
++private let accountManagerSharedQueue = Queue()
+ 
+ public final class AccountManager<Types: AccountManagerTypes> {
+     public let basePath: String
+@@ -774,6 +774,11 @@ public final class AccountManager<Types: AccountManagerTypes> {
+     private let queue: Queue
+     private let impl: QueueLocalObject<AccountManagerImpl<Types>>
+     public let temporarySessionId: Int64
++
++    /// The queue every AccountManager runs on (AlkuGram macOS: the Mac app holds it at exit).
++    public static var sharedQueue: Queue {
++        return accountManagerSharedQueue
++    }
+     
+     /// The app's account records, or nil when they cannot be read (see the implementation).
+     public static func getCurrentRecords(basePath: String) -> (records: [AccountRecord<Types.Attribute>], currentId: AccountRecordId?)? {
+@@ -781,7 +786,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
+     }
+     
+     public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) {
+-        self.queue = sharedQueue
++        self.queue = accountManagerSharedQueue
+         self.basePath = basePath
+         var temporarySessionId: Int64 = 0
+         arc4random_buf(&temporarySessionId, 8)
+@@ -821,7 +826,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
+     }
+     
+     public static func openReadOnly(basePath: String, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) -> AccountManager<Types>? {
+-        let queue = sharedQueue
++        let queue = accountManagerSharedQueue
+         var temporarySessionId: Int64 = 0
+         arc4random_buf(&temporarySessionId, 8)
+         var impl: AccountManagerImpl<Types>?
