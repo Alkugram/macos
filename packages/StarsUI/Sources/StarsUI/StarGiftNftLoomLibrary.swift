@@ -369,6 +369,8 @@ public enum StarGiftNftLoomLibrary {
         var accountPeerId: PeerId
         var pinnedInfo: GiftPinnedInfo?
         var droppedInfo = false
+        /// AlkuGram: Portals / MRKT prices (`AlkuGramGiftMarket`), when Settings ▸ AlkuGram ▸ Wallet ▸ "Marketplace Prices" is on.
+        var alkuMarket: AlkuGramGiftMarketInfo?
 
         var craftSelectedSlots: [ProfileGiftsContext.State.StarGift?] = [nil, nil, nil, nil]
         var craftVariantsCount: Int = 0
@@ -735,6 +737,8 @@ public enum StarGiftNftLoomLibrary {
         private let ownerDisposable = MetaDisposable()
         private let peersDisposable = MetaDisposable()
         private let onchainRefresh = MetaDisposable()
+        private let alkuMarketDisposable = MetaDisposable()
+        private var lastAlkuMarketKey: String?
 
         private var state: State
 
@@ -808,6 +812,7 @@ public enum StarGiftNftLoomLibrary {
             self.actionsDisposable.add(ownerDisposable)
             self.actionsDisposable.add(peersDisposable)
             self.actionsDisposable.add(onchainRefresh)
+            self.actionsDisposable.add(alkuMarketDisposable)
 
             let fallback = (context as? LoomUIContextProviding)?.loomImages
             self.avatars = LoomPeerAvatars(account: context.account, fallback: fallback)
@@ -976,6 +981,33 @@ public enum StarGiftNftLoomLibrary {
                 ownerDisposable.set(nil)
                 peersDisposable.set(nil)
                 return
+            }
+
+            // AlkuGram: market prices, fetched once per gift (the sheet may switch to the next gift).
+            let marketKey = unique.slug
+            if AlkuGramGiftMarket.isEnabled, marketKey != lastAlkuMarketKey {
+                lastAlkuMarketKey = marketKey
+                var modelName: String?
+                var backdropName: String?
+                for attribute in unique.attributes {
+                    switch attribute {
+                    case let .model(name, _, _, _):
+                        modelName = name
+                    case let .backdrop(name, _, _, _, _, _, _):
+                        backdropName = name
+                    default:
+                        break
+                    }
+                }
+                state.alkuMarket = nil
+                alkuMarketDisposable.set((AlkuGramGiftMarket.shared.info(engine: context.engine, collection: unique.title, number: unique.number, model: modelName, backdrop: backdropName) |> deliverOnMainQueue).startStandalone(next: { [weak self] info in
+                    guard let self, let info, self.state.gift.unique?.slug == marketKey else {
+                        return
+                    }
+                    self.updateState { current in
+                        current.alkuMarket = info
+                    }
+                }))
             }
 
             let ownerKey = "\(unique.slug)|\(String(describing: unique.owner))|\(String(describing: unique.hostPeerId))|\(unique.isListedOnchain)|\(unique.giftAddress ?? "")"
@@ -2924,14 +2956,27 @@ public enum StarGiftNftLoomLibrary {
             }
 
             if let uniqueGift = state.gift.unique {
+                // AlkuGram: the cheapest listing of this model / backdrop in the collection, and the backdrop's colour.
+                let market = state.alkuMarket
+                func withFloor(_ name: String, floor: Double?, swatch: UInt32? = nil) -> Value {
+                    guard let floor else {
+                        return .null
+                    }
+                    var parts: [Value] = [StarGiftLoomFormat.span(name, font: .normal(.text), color: theme.colors.text)]
+                    if let swatch {
+                        parts.append(StarGiftLoomFormat.span("  ●", font: .normal(.text), color: NSColor(rgb: swatch)))
+                    }
+                    parts.append(StarGiftLoomFormat.span((swatch == nil ? "  " : " ") + alkuL("от ", "from ") + alkuGramFormatTon(floor), font: .normal(.short), color: theme.colors.grayText))
+                    return .list(parts)
+                }
                 for (index, attr) in uniqueGift.attributes.enumerated() {
                     switch attr {
                     case let .model(name, _, rarity, _):
-                        rows.append(makeRow(id: "model.\(index)", left: L.gift.uniqueModel, value: name, badge: makeBadge(text: rarity.badgeText, color: rarity.badgeColor, action: "models")))
+                        rows.append(makeRow(id: "model.\(index)", left: L.gift.uniqueModel, value: name, spans: withFloor(name, floor: market?.modelFloor), badge: makeBadge(text: rarity.badgeText, color: rarity.badgeColor, action: "models")))
                     case let .pattern(name, _, rarity):
                         rows.append(makeRow(id: "pattern.\(index)", left: L.gift.uniqueSymbol, value: name, badge: makeBadge(text: rarity.badgeText, color: rarity.badgeColor, action: "symbols")))
                     case let .backdrop(name, _, _, _, _, _, rarity):
-                        rows.append(makeRow(id: "backdrop.\(index)", left: L.gift.uniqueBackdrop, value: name, badge: makeBadge(text: rarity.badgeText, color: rarity.badgeColor, action: "backdrops")))
+                        rows.append(makeRow(id: "backdrop.\(index)", left: L.gift.uniqueBackdrop, value: name, spans: withFloor(name, floor: market?.backdropFloor, swatch: market?.backdropColors?.center), badge: makeBadge(text: rarity.badgeText, color: rarity.badgeColor, action: "backdrops")))
                     default:
                         break
                     }
@@ -2940,7 +2985,38 @@ public enum StarGiftNftLoomLibrary {
                 let availText = L.star.transactionGiftUpgradeIssued(Int(uniqueGift.availability.issued).formattedWithSeparator, Int(uniqueGift.availability.total).formattedWithSeparator)
                 rows.append(makeRow(id: "availability", left: L.star.transactionAvailability, value: availText))
 
-                if let valueAmount = uniqueGift.valueAmount, let currency = uniqueGift.valueCurrency {
+                if let market, let estimate = market.estimate ?? market.collectionFloor {
+                    // AlkuGram: Value is the market estimate (`alkuGramValuate`: Portals' sales and listings), its
+                    // dollar price at the coin's current rate in grey; then the range when the estimate is uncertain,
+                    // where this gift is listed, the sales the estimate leans on, and the market to open.
+                    let grey = theme.colors.grayText
+                    var valueParts: [Value] = [StarGiftLoomFormat.span("≈" + alkuGramFormatTon(estimate), font: .normal(.text), color: theme.colors.text)]
+                    if let usdRate = market.usdRate {
+                        valueParts.append(StarGiftLoomFormat.span("  " + alkuGramFormatUsd(estimate, rate: usdRate), font: .normal(.short), color: grey))
+                    }
+                    rows.append(makeRow(id: "alkuMarketValue", left: L.starGift.valueRowLabel, spans: .list(valueParts)))
+                    if let valuation = market.valuation, let range = valuation.range {
+                        var rangeParts: [Value] = [StarGiftLoomFormat.span(alkuGramFormatTonRange(range), font: .normal(.text), color: theme.colors.text)]
+                        if valuation.lowConfidence {
+                            rangeParts.append(StarGiftLoomFormat.span("  " + alkuL("мало данных", "few sales"), font: .normal(.short), color: grey))
+                        }
+                        rows.append(makeRow(id: "alkuValueRange", left: alkuL("Диапазон", "Range"), spans: .list(rangeParts)))
+                    }
+                    if let listedPrice = market.listedPrice {
+                        rows.append(makeRow(id: "alkuListed", left: alkuL("Выставлен", "Listed"), value: "Portals · " + alkuGramFormatTon(listedPrice)))
+                    }
+                    if let salesMedian = market.salesMedian, market.salesCount > 0 {
+                        let countText = market.salesCount >= 20 ? "20+" : "\(market.salesCount)"
+                        let ofWhat = market.salesAreOfBackdrop ? alkuL("фон", "backdrop") : alkuL("модель", "model")
+                        rows.append(makeRow(id: "alkuSales", left: alkuL("Сделки, 7 дн.", "Sales, 7 days"), spans: .list([
+                            StarGiftLoomFormat.span(alkuL("медиана ", "median ") + alkuGramFormatTon(salesMedian), font: .normal(.text), color: theme.colors.text),
+                            StarGiftLoomFormat.span("  \(ofWhat) · \(countText)", font: .normal(.short), color: grey),
+                        ])))
+                    }
+                    rows.append(makeRow(id: "alkuMarket", left: alkuL("Маркет", "Market"), spans: .list([
+                        StarGiftLoomFormat.span(alkuL("Открыть в ", "Open in ") + market.marketToOpen.title, font: .medium(.text), color: theme.colors.accentIcon, link: market.marketUrl)
+                    ])))
+                } else if let valueAmount = uniqueGift.valueAmount, let currency = uniqueGift.valueCurrency {
                     let formatted: String
                     if state.isStandaloneOnchainPreview {
                         let formatter = setupCurrencyNumberFormatter(currency: currency)

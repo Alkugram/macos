@@ -31,6 +31,7 @@ public struct AlkuGramSettings: Equatable {
     public var repeatSendIntervalMs: Int
     public var repeatSendIntervalInMs: Bool
     public var hideExpiredSubscriptions: Bool
+    public var giftMarketPrices: Bool
     public var showViewsGain: Bool
     public var showMessageIds: Bool
     public var ignoreCopyProtection: Bool
@@ -103,6 +104,7 @@ public final class AlkuGramSettingsStore {
         case repeatSendIntervalMs = "alkugram.repeatSendIntervalMs"
         case repeatSendIntervalInMs = "alkugram.repeatSendIntervalInMs"
         case hideExpiredSubscriptions = "alkugram.hideExpiredSubscriptions"
+        case giftMarketPrices = "alkugram.giftMarketPrices"
         case showViewsGain = "alkugram.showViewsGain"
         case showMessageIds = "alkugram.showMessageIds"
         case ignoreCopyProtection = "alkugram.ignoreCopyProtection"
@@ -201,6 +203,7 @@ public final class AlkuGramSettingsStore {
             repeatSendIntervalMs: int(.repeatSendIntervalMs),
             repeatSendIntervalInMs: bool(.repeatSendIntervalInMs),
             hideExpiredSubscriptions: bool(.hideExpiredSubscriptions),
+            giftMarketPrices: bool(.giftMarketPrices),
             showViewsGain: bool(.showViewsGain),
             showMessageIds: bool(.showMessageIds),
             ignoreCopyProtection: bool(.ignoreCopyProtection),
@@ -263,6 +266,7 @@ public final class AlkuGramSettingsStore {
         d.set(updated.repeatSendIntervalMs, forKey: Key.repeatSendIntervalMs.rawValue)
         d.set(updated.repeatSendIntervalInMs, forKey: Key.repeatSendIntervalInMs.rawValue)
         d.set(updated.hideExpiredSubscriptions, forKey: Key.hideExpiredSubscriptions.rawValue)
+        d.set(updated.giftMarketPrices, forKey: Key.giftMarketPrices.rawValue)
         d.set(updated.showViewsGain, forKey: Key.showViewsGain.rawValue)
         d.set(updated.showMessageIds, forKey: Key.showMessageIds.rawValue)
         d.set(updated.ignoreCopyProtection, forKey: Key.ignoreCopyProtection.rawValue)

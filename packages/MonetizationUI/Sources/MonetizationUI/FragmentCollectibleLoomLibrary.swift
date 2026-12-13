@@ -15,6 +15,7 @@ import TelegramMedia
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
+import AlkuGram
 
 public enum FragmentItemInfoScreenSubject {
     case phoneNumber(String)
@@ -148,18 +149,38 @@ public enum FragmentCollectibleLoomLibrary {
                 }
                 return .record(fields)
             } ?? .null
-            update(.record([
-                "ready": .bool(true),
-                "kind": .string(kind),
-                "subject": .string(subject),
-                "formattedPhone": formattedPhone.map(Value.string) ?? .null,
-                "date": .string(date),
-                "crypto": .string(crypto),
-                "fiat": .string(fiat),
-                "url": .string(info.url),
-                "peer": peer,
-            ]))
-            return {}
+            func record(fiat: String) -> Value {
+                return .record([
+                    "ready": .bool(true),
+                    "kind": .string(kind),
+                    "subject": .string(subject),
+                    "formattedPhone": formattedPhone.map(Value.string) ?? .null,
+                    "date": .string(date),
+                    "crypto": .string(crypto),
+                    "fiat": .string(fiat),
+                    "url": .string(info.url),
+                    "peer": peer,
+                ])
+            }
+            update(record(fiat: fiat))
+            // AlkuGram: Telegram's dollar figure is the coin amount at today's rate; show what it cost on the day it was
+            // bought (the hour's rate from KuCoin's price history), and that rate.
+            let coin = info.cryptoCurrency.isEmpty ? "TON" : info.cryptoCurrency
+            guard coin == "TON" || coin == "GRAM" else {
+                return {}
+            }
+            let task = AlkuGramPurchaseRate.load(timestamp: info.purchaseDate, completion: { rate in
+                guard let rate else {
+                    return
+                }
+                let thenCents = Int64((rate * Double(info.cryptoCurrencyAmount) / 1_000_000_000.0 * 100.0).rounded())
+                let thenUsd = formatCurrencyAmount(thenCents, currency: "USD").prettyCurrencyNumber
+                let rateText = "$" + String(format: rate < 1.0 ? "%.4f" : "%.2f", rate)
+                update(record(fiat: thenUsd + ", " + alkuL("курс \(coin) тогда \(rateText)", "\(coin) rate then \(rateText)")))
+            })
+            return {
+                task?.cancel()
+            }
         }
         libraries.implementAction("collectible.copy") { args, _ in
             guard let text = args.first?.asString, !text.isEmpty else { return }

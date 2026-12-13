@@ -392,7 +392,8 @@ public final class AlkuGramHidden {
 
     /// Signed @AlkuHelperbot web view data for the account, which the directory accepts as proof of the user id.
     /// `startParam` is the hex of the public key being registered, so the signature cannot be reused for another key.
-    private func signedInitData(engine: TelegramEngine, startParam: String) -> Signal<String?, NoError> {
+    /// Also the "Alk" registry's proof (`AlkuGramPresence`), with no start parameter.
+    func signedInitData(engine: TelegramEngine, startParam: String?) -> Signal<String?, NoError> {
         return engine.peers.resolvePeerByName(name: AlkuGramHidden.botUsername, referrer: nil)
         |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
             if case let .result(peer) = result {

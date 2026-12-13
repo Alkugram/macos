@@ -32,3 +32,14 @@ os.chmod(tmp, 0o600)
 os.replace(tmp, out)
 print(f"wrote {os.path.relpath(out)} (api_id {api_id})")
 EOF
+
+# The "Alk" registry's client key (registry v3, AlkuGramPresence): the iOS fork's masked AlkuGramClientKey, copied into a
+# git-ignored file of the AlkuGram package.
+KEY_SRC="${2:-$HOME/Telegram-iOS/submodules/TelegramUIPreferences/Sources/AlkuGramClientKey.swift}"
+KEY_OUT="$ROOT/packages/AlkuGram/Sources/AlkuGram/AlkuGramClientKey.swift"
+if [[ -f "$KEY_SRC" ]]; then
+    install -m 600 "$KEY_SRC" "$KEY_OUT"
+    echo "wrote ${KEY_OUT#$ROOT/}"
+else
+    echo "no client key at $KEY_SRC: the Alk badge registry will refuse this build" >&2
+fi

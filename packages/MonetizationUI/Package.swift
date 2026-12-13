@@ -14,6 +14,7 @@ let deps: [(String, String)] = [
     ("LocalAnimations", "../LocalAnimations"),
     ("StarsUI", "../StarsUI"),
     ("ChatModeTypes", "../ChatModeTypes"),
+    ("AlkuGram", "../AlkuGram"),
 ]
 
 let package = Package(

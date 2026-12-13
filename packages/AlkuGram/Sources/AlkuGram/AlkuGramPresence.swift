@@ -1,14 +1,22 @@
 import Foundation
+import CommonCrypto
 import HiddenSpaceArgon2
 import SwiftSignalKit
+import TelegramCore
 
 /// AlkuGram: which Telegram users use AlkuGram, from AlkuGram's registry on the push relay's server (the same registry
 /// as iOS and Android).
 ///
-/// An account that allows it registers an Argon2id hash of its user id (password "alkugram-presence-v2:<id>", salt
-/// "alkugram-presence-v2", 19 MiB, 2 iterations, 32 bytes as 64 hex characters). Clients download the whole list of
-/// hashes, refreshed at most every few hours and answered with 304 when unchanged, and check people on the device, so
-/// showing a badge never costs a request and the server never learns whose profile is open.
+/// The list holds an Argon2id hash of each registered user id (password "alkugram-presence-v2:<id>", salt
+/// "alkugram-presence-v2", 19 MiB, 2 iterations, 32 bytes as 64 hex characters). Clients download the whole list,
+/// refreshed at most every few hours and answered with 304 when unchanged, and check people on the device, so showing
+/// a badge never costs a request and the server never learns whose profile is open.
+///
+/// Registry v3 (the relay's presence.mjs, as on iOS since build 311): every request is signed with AlkuGram's client
+/// key (`X-Alk-Sig`, `AlkuGramClientKey`, a git-ignored file written by scripts/alkugram-secrets.sh), and an account
+/// proves who it is with signed @AlkuHelperbot web view data (the hidden messages' proof), traded for a token at
+/// POST /presence/session. The server derives the hash from that proven id, so an account can only add or remove
+/// itself; reading the list needs the token.
 public final class AlkuGramPresence {
     public static let shared = AlkuGramPresence()
     public static let didChangeNotification = Notification.Name("AlkuGramPresenceDidChange")
@@ -26,12 +34,18 @@ public final class AlkuGramPresence {
     private var activeObserver: NSObjectProtocol?
     private static let hashLock = NSLock()
     private static var hashCache: [Int64: String] = [:]
+    /// This Mac's signed-in accounts seen this launch. On `queue`.
+    private var accounts: [Int64: TelegramEngine] = [:]
+    private let sessionDisposables = DisposableSet()
 
     private enum Key {
         static let list = "alkugram.presence.list"
         static let etag = "alkugram.presence.etag"
         static let fetchedAt = "alkugram.presence.fetchedAt"
         static let registered = "alkugram.presence.registered"
+        static let registeredV3 = "alkugram.presence.registeredV3"
+        static let token = "alkugram.presence.token"
+        static let tokenExpires = "alkugram.presence.tokenExpires"
     }
 
     private init() {
@@ -44,27 +58,30 @@ public final class AlkuGramPresence {
         get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
         set {
             UserDefaults.standard.set(newValue, forKey: enabledKey)
-            AlkuGramPresence.shared.updateRegistration(userIds: AlkuGramPresence.shared.accountUserIds.with { Array($0) }, enabled: newValue)
+            AlkuGramPresence.shared.queue.async {
+                AlkuGramPresence.shared.updateRegistration(enabled: newValue)
+            }
         }
     }
 
-    /// This Mac's signed-in accounts that were registered this launch.
-    public let accountUserIds = Atomic<Set<Int64>>(value: Set())
-
-    /// An account became active: registered when the setting allows.
-    public func accountStarted(userId: Int64) {
-        let _ = self.accountUserIds.modify { var value = $0; value.insert(userId); return value }
+    /// An account became active: registered when the setting allows, and the list read with its token.
+    public func accountStarted(userId: Int64, engine: TelegramEngine) {
         self.setup()
-        self.updateRegistration(userIds: [userId], enabled: AlkuGramPresence.isEnabled)
+        self.queue.async {
+            self.accounts[userId] = engine
+            self.updateRegistration(enabled: AlkuGramPresence.isEnabled)
+        }
     }
 
     /// Refreshes the list now and whenever the app becomes active.
     public func setup() {
-        guard self.activeObserver == nil else { return }
-        self.refreshIfNeeded()
-        self.activeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main, using: { [weak self] _ in
-            self?.refreshIfNeeded()
-        })
+        DispatchQueue.main.async {
+            guard self.activeObserver == nil else { return }
+            self.refreshIfNeeded()
+            self.activeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main, using: { [weak self] _ in
+                self?.refreshIfNeeded()
+            })
+        }
     }
 
     /// 64 lowercase hex characters, Argon2id. Nil if the hash itself fails. Cached per id.
@@ -82,11 +99,15 @@ public final class AlkuGramPresence {
         guard status == 0 else {
             return nil
         }
-        let hex = output.map { String(format: "%02x", $0) }.joined()
+        let hex = self.hexBytes(output)
         self.hashLock.lock()
         self.hashCache[userId] = hex
         self.hashLock.unlock()
         return hex
+    }
+
+    private static func hexBytes(_ bytes: [UInt8]) -> String {
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func isPresenceHash(_ value: String) -> Bool {
@@ -123,15 +144,17 @@ public final class AlkuGramPresence {
         return self.hashes.with { $0.contains(hash) }
     }
 
-    /// Downloads the registry when the cached copy is older than a few hours (or always, with `force`).
+    /// Downloads the registry when the cached copy is older than a few hours (or always, with `force`). Needs a token.
     public func refreshIfNeeded(force: Bool = false) {
         self.queue.async {
             let fetchedAt = self.defaults.double(forKey: Key.fetchedAt)
-            guard !self.isRefreshing, force || Date().timeIntervalSince1970 - fetchedAt > AlkuGramPresence.refreshInterval, let url = URL(string: AlkuGramPresence.registryUrl) else {
+            guard !self.isRefreshing, force || Date().timeIntervalSince1970 - fetchedAt > AlkuGramPresence.refreshInterval, let url = URL(string: AlkuGramPresence.registryUrl), let token = self.validToken() else {
                 return
             }
             self.isRefreshing = true
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
+            AlkuGramPresence.sign(&request, method: "GET", path: "/presence")
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             if let etag = self.defaults.string(forKey: Key.etag), self.hashes.with({ !$0.isEmpty }) {
                 request.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
@@ -143,6 +166,12 @@ public final class AlkuGramPresence {
                     }
                     if response.statusCode == 304 {
                         self.defaults.set(Date().timeIntervalSince1970, forKey: Key.fetchedAt)
+                        return
+                    }
+                    if response.statusCode == 401 {
+                        // The token expired or the server's secret changed: the next registration pass gets a new one.
+                        self.defaults.removeObject(forKey: Key.token)
+                        self.defaults.removeObject(forKey: Key.tokenExpires)
                         return
                     }
                     guard response.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = object["h"] as? [String] else {
@@ -164,47 +193,122 @@ public final class AlkuGramPresence {
         }
     }
 
-    /// Registers these accounts (when enabled) or removes the ones registered before. A registration is repeated at
-    /// most once a day.
-    public func updateRegistration(userIds: [Int64], enabled: Bool) {
-        self.queue.async {
-            var registered = (self.defaults.dictionary(forKey: Key.registered) as? [String: Double]) ?? [:]
-            let now = Date().timeIntervalSince1970
-            let wanted = enabled ? Set(userIds.compactMap { AlkuGramPresence.presenceHash(userId: $0) }) : Set()
-            var requests: [(String, String)] = []
-            for hash in wanted where now - (registered[hash] ?? 0.0) > AlkuGramPresence.registrationInterval {
-                requests.append(("PUT", hash))
-                registered[hash] = now
+    /// The token from the last session, unless it expires within a day.
+    private func validToken() -> String? {
+        guard let token = self.defaults.string(forKey: Key.token), self.defaults.double(forKey: Key.tokenExpires) - Date().timeIntervalSince1970 > 24.0 * 60.0 * 60.0 else {
+            return nil
+        }
+        return token
+    }
+
+    /// `X-Alk-Sig: <unix time>.<hex HMAC-SHA256(client key, "<METHOD>\n<path>\n<unix time>")>`.
+    private static func sign(_ request: inout URLRequest, method: String, path: String) {
+        let time = String(Int(Date().timeIntervalSince1970))
+        let message = Array("\(method)\n\(path)\n\(time)".utf8)
+        let key = AlkuGramClientKey.bytes
+        var mac = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA256), key, key.count, message, message.count, &mac)
+        request.setValue(time + "." + self.hexBytes(mac), forHTTPHeaderField: "X-Alk-Sig")
+    }
+
+    private enum SessionAction {
+        case register
+        case unregister
+        case tokenOnly
+
+        var body: [String: Any] {
+            switch self {
+            case .register:
+                return ["register": true]
+            case .unregister:
+                return ["unregister": true]
+            case .tokenOnly:
+                return [:]
             }
-            // Only this Mac's own accounts are retracted here: an account signed in on another device stays.
-            if !enabled {
-                for hash in registered.keys {
-                    requests.append(("DELETE", hash))
-                    registered[hash] = nil
+        }
+    }
+
+    /// Trades the account's signed web view data for a token, registering or removing the account on the way.
+    /// Completes on `queue` with whether the server took it.
+    private func session(engine: TelegramEngine, action: SessionAction, completion: @escaping (Bool) -> Void) -> Disposable {
+        let initDataSignal: Signal<String?, NoError>
+        if #available(macOS 10.15, *) {
+            initDataSignal = AlkuGramHidden.shared.signedInitData(engine: engine, startParam: nil)
+        } else {
+            initDataSignal = .single(nil)
+        }
+        return (initDataSignal |> take(1)).start(next: { initData in
+            guard let initData, let url = URL(string: AlkuGramPresence.registryUrl + "/session") else {
+                self.queue.async {
+                    completion(false)
                 }
-            }
-            guard !requests.isEmpty else {
                 return
             }
-            self.defaults.set(registered, forKey: Key.registered)
-            for (method, hash) in requests {
-                guard let url = URL(string: AlkuGramPresence.registryUrl + "/" + hash) else {
-                    continue
-                }
-                var request = URLRequest(url: url, timeoutInterval: 20.0)
-                request.httpMethod = method
-                URLSession.shared.dataTask(with: request, completionHandler: { _, response, _ in
-                    if (response as? HTTPURLResponse)?.statusCode != 204 {
-                        self.queue.async {
-                            var registered = (self.defaults.dictionary(forKey: Key.registered) as? [String: Double]) ?? [:]
-                            registered[hash] = method == "PUT" ? nil : 0.0
-                            self.defaults.set(registered, forKey: Key.registered)
-                        }
-                    } else if method == "PUT" {
-                        self.refreshIfNeeded(force: true)
+            var body = action.body
+            body["initData"] = initData
+            var request = URLRequest(url: url, timeoutInterval: 30.0)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            AlkuGramPresence.sign(&request, method: "POST", path: "/presence/session")
+            URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
+                self.queue.async {
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let token = object["token"] as? String else {
+                        completion(false)
+                        return
                     }
-                }).resume()
+                    let lifetime = (object["expires"] as? Double) ?? 0.0
+                    self.defaults.set(token, forKey: Key.token)
+                    self.defaults.set(Date().timeIntervalSince1970 + lifetime, forKey: Key.tokenExpires)
+                    completion(true)
+                }
+            }).resume()
+        })
+    }
+
+    /// On `queue`. Registers this Mac's accounts (when `enabled`) or removes them, proving each with Telegram's
+    /// signature. A registration is renewed at most once a day; an account turned off is removed once while it is
+    /// still signed in. With nothing to register, one account still fetches a token, so the list can be read.
+    private func updateRegistration(enabled: Bool) {
+        // Hashes registered by builds before v3 are dropped by the server; forget them.
+        self.defaults.removeObject(forKey: Key.registered)
+        var registered = (self.defaults.dictionary(forKey: Key.registeredV3) as? [String: Double]) ?? [:]
+        let now = Date().timeIntervalSince1970
+        var tasks: [(String, TelegramEngine, SessionAction)] = []
+        for (userId, engine) in self.accounts {
+            let key = String(userId)
+            if enabled {
+                if now - (registered[key] ?? 0.0) > AlkuGramPresence.registrationInterval {
+                    tasks.append((key, engine, .register))
+                    // Not asked again while this pass is in flight; a failure clears it below.
+                    registered[key] = now
+                }
+            } else if registered[key] != nil {
+                tasks.append((key, engine, .unregister))
             }
+        }
+        self.defaults.set(registered, forKey: Key.registeredV3)
+        if tasks.isEmpty, self.validToken() == nil, let first = self.accounts.first {
+            tasks.append((String(first.key), first.value, .tokenOnly))
+        }
+        for (key, engine, action) in tasks {
+            self.sessionDisposables.add(self.session(engine: engine, action: action, completion: { success in
+                var registered = (self.defaults.dictionary(forKey: Key.registeredV3) as? [String: Double]) ?? [:]
+                switch action {
+                case .register:
+                    registered[key] = success ? Date().timeIntervalSince1970 : nil
+                case .unregister:
+                    if success {
+                        registered[key] = nil
+                    }
+                case .tokenOnly:
+                    break
+                }
+                self.defaults.set(registered, forKey: Key.registeredV3)
+                if success {
+                    self.refreshIfNeeded(force: true)
+                }
+            }))
         }
     }
 }

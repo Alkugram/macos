@@ -326,8 +326,20 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
 
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+        // AlkuGram's own strings follow Telegram's language, not the system's.
+        alkuGramSetLanguageCode(appCurrentLanguage.languageCode)
+        _ = languageSignal.startStandalone(next: { language in
+            alkuGramSetLanguageCode(language.languageCode)
+        })
         AlkuGramCrashReporter.shared.uploadPendingReport()
         AlkuGramUpdateChecker.shared.setup()
+        AlkuGramStatsPinger.shared.setup(accountsCount: { [weak self] in
+            var count = 0
+            self?.enumerateAccountContexts({ _ in
+                count += 1
+            })
+            return count
+        })
         // AlkuGram MCP: Telegram's agent tools for outside MCP clients, under the AI assistant's permissions.
         AlkuGramMCPHost.shared.perform = { name, arguments, completion in
             LocalAgentActionService.shared.perform(action: name, params: arguments, source: "mcp") { result in
@@ -2511,7 +2523,7 @@ func alkuGramSetupPlugins(context: AccountContext, window: Window) {
     manager.setup(account: context.account, engine: context.engine)
     AlkuGramUnreadAutoDelete.shared.register(account: context.account, engine: context.engine)
     // AlkuGram presence: this account goes into AlkuGram's registry (unless turned off), others' badges come from it.
-    AlkuGramPresence.shared.accountStarted(userId: context.peerId.id._internalGetInt64Value())
+    AlkuGramPresence.shared.accountStarted(userId: context.peerId.id._internalGetInt64Value(), engine: context.engine)
     // AlkuGram hidden messages: this Mac's key for the account (made on first use) goes into the key directory, so
     // others' AlkuGram can seal hidden texts for it too.
     if #available(macOS 10.15, *) {
