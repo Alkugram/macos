@@ -42,8 +42,14 @@ extension ChatCompactChrome {
         }
         let textFont = NSFont.systemFont(ofSize: fontSize)
         if settings.smartEditHistory, text.string == message.text, let previous = history.previousTexts.last, let diff = alkuGramWordDiff(old: previous, new: message.text) {
+            // A gray accent (the black-and-white theme) does not tell new words apart: underline them too.
+            let accent = accentColor.usingColorSpace(.deviceRGB)
+            let grayAccent = accent.map { $0.saturationComponent < 0.08 } ?? false
             for range in diff.inserted where range.location >= 0 && range.location + range.length <= text.length {
                 text.addAttribute(.foregroundColor, value: accentColor, range: range)
+                if grayAccent {
+                    text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue as NSNumber, range: range)
+                }
             }
             // From the end, so earlier offsets stay valid.
             for removal in diff.removed.sorted(by: { $0.location > $1.location }) {

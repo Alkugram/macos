@@ -1,3 +1,4 @@
+import AlkuGram
 import Cocoa
 import TGUIKit
 import SwiftSignalKit
@@ -56,6 +57,55 @@ private func walletPreviousWalletRecords(_ wallets: [WalletContext.PreviousWalle
     }
 }
 
+/// AlkuGram: a trace of Make Main's steps, appended to wallets.log in AlkuGram's group container (no keys or words).
+func alkuWalletsTrace(_ format: String, _ args: CVarArg...) {
+    let line = "\(Date()) " + String(format: format, arguments: args) + "\n"
+    let directory = (FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "H8492R34VT.com.alkugram.macos")
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/AlkuGram", isDirectory: true))
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent("wallets.log")
+    if let handle = try? FileHandle(forWritingTo: url) {
+        handle.seekToEndOfFile()
+        handle.write(Data(line.utf8))
+        try? handle.close()
+    } else {
+        try? Data(line.utf8).write(to: url)
+    }
+}
+
+/// AlkuGram: texts of Wallet settings' wallets list (the account's wallet, the others kept on this Mac).
+private func alkuGramWalletsText() -> Value {
+    .record([
+        "walletsHeader": .string(alkuL("КОШЕЛЬКИ", "WALLETS")),
+        "currentSubtitle": .string(alkuL("Основной · виден в вашем профиле Telegram", "Main · shown on your Telegram profile")),
+        "addWallet": .string(alkuL("Добавить кошелёк", "Add Wallet")),
+        "walletsInfo": .string(alkuL(
+            "Основной кошелёк привязан к аккаунту Telegram: его адрес видят все, кто смотрит ваш профиль, и на него приходят переводы. Остальные хранятся только на этом Mac, любой из них можно сделать основным. Отвязать кошелёк от аккаунта совсем Telegram не позволяет, только заменить другим.",
+            "The main wallet is linked to your Telegram account: everyone who views your profile sees its address, and transfers arrive there. The others are kept only on this Mac, and any of them can become the main one. Telegram does not let you unlink a wallet from the account, only replace it with another."
+        )),
+        "makePrimary": .string(alkuL("Сделать основным", "Make Main")),
+        "forget": .string(alkuL("Забыть на этом Mac", "Forget on This Mac")),
+        "primaryTitle": .string(alkuL("Сделать кошелёк основным?", "Make This Wallet Main?")),
+        "primaryText": .string(alkuL(
+            "Он станет кошельком вашего аккаунта Telegram: его будут видеть в профиле, и на него придут новые переводы. Текущий кошелёк останется в этом списке.",
+            "It becomes your Telegram account's wallet: people see it on your profile and new transfers arrive there. The current wallet stays in this list."
+        )),
+        "primaryOk": .string(alkuL("Сделать основным", "Make Main")),
+        "forgetTitle": .string(alkuL("Забыть кошелёк?", "Forget Wallet?")),
+        "forgetText": .string(alkuL(
+            "Ключи этого кошелька будут удалены с Mac. Деньги на нём останутся, но вернуть доступ можно будет только по секретной фразе.",
+            "This wallet's keys are deleted from this Mac. Its funds stay on it, but only its secret phrase can bring it back."
+        )),
+        "forgetOk": .string(alkuL("Забыть", "Forget")),
+        "addTitle": .string(alkuL("Добавить кошелёк?", "Add Wallet?")),
+        "addText": .string(alkuL(
+            "Можно создать новый кошелёк или импортировать кошелёк Telegram по секретной фразе. Он станет основным, а текущий останется в списке «Кошельки».",
+            "Create a new wallet or import a Telegram wallet by its secret phrase. It becomes the main wallet, and the current one stays in the Wallets list."
+        )),
+        "addOk": .string(alkuL("Продолжить", "Continue")),
+    ])
+}
+
 @available(macOS 10.15, *)
 private func walletSettingsRecord(_ walletState: WalletContext.State, previousWallets: [WalletContext.PreviousWallet]) -> Value {
     let calendar = Calendar.current
@@ -65,6 +115,7 @@ private func walletSettingsRecord(_ walletState: WalletContext.State, previousWa
         "todayStart": .int(Int(today.timeIntervalSince1970)),
         "previous": .list(walletPreviousWalletRecords(previousWallets, calendar: calendar, today: today)),
     ]
+    record["alku"] = alkuGramWalletsText()
     switch walletState.phase {
     case let .wallet(info):
         record["phase"] = .string("wallet")
@@ -72,6 +123,10 @@ private func walletSettingsRecord(_ walletState: WalletContext.State, previousWa
         record["canExportPhrase"] = .bool(info.canExportPhrase)
         record["canEnableBackup"] = .bool(info.canEnableBackup)
         record["backupEnabled"] = .bool(info.backupEnabled)
+        record["current"] = .record([
+            "address": .string(info.address),
+            "groups": .list(walletAddressGroups(info.address).map(Value.string)),
+        ])
     case .failed:
         record["phase"] = .string("failed")
     case .restoring:
@@ -686,6 +741,81 @@ private final class WalletSettingsLoomFlow {
         }))
     }
 
+    /// AlkuGram: makes a wallet kept on this Mac the account's wallet again: its secret phrase is read
+    /// (as Show Secret Phrase does), then imported (as Add Wallet ▸ import does); the current wallet goes
+    /// to the list (AlkuGramWalletOptions.keepsReplacedWallets). Every step is logged as "AlkuWallets".
+    func makePrimary(_ id: String) {
+        let targetWindow = window
+        let environment = self.environment
+        let walletContext = self.walletContext
+        let context = self.context
+        let failTitle = alkuL("Не получилось", "Could Not Switch")
+        alkuWalletsTrace("makePrimary start id=%@ busy=%@ op=%@", id, isOpeningPreviousWalletPhrase ? "1" : "0", String(describing: walletContext.stateValue.activeOperation))
+        guard let wallet = walletUniquePreviousWallets(previousWallets).first(where: { $0.id == id }) ?? previousWallets.first(where: { $0.id == id }) else {
+            alkuWalletsTrace("makePrimary no wallet for id")
+            environment.alert(for: targetWindow, header: failTitle, info: alkuL("Кошелёк не найден, откройте экран заново.", "The wallet was not found; open this screen again."))
+            return
+        }
+        if let operation = walletContext.stateValue.activeOperation {
+            alkuWalletsTrace("makePrimary busy %@", String(describing: operation))
+            environment.alert(for: targetWindow, header: failTitle, info: alkuL("Кошелёк сейчас занят другой операцией. Попробуйте через несколько секунд.", "The wallet is busy with another operation. Try again in a few seconds."))
+            return
+        }
+        abandonWalletFlow()
+        isOpeningPreviousWalletPhrase = true
+        let importFlow = WalletFlowAuthorization(walletContext: walletContext, reason: walletRestoreFlowReason)
+        let fail: (WalletContext.WalletError) -> Void = { [weak self] error in
+            alkuWalletsTrace("makePrimary failed %@", String(describing: error))
+            self?.isOpeningPreviousWalletPhrase = false
+            importFlow.end()
+            switch error {
+            case .authorizationCancelled:
+                break
+            case .invalidMnemonic:
+                environment.alert(for: targetWindow, header: failTitle, info: alkuL(
+                    "Этот кошелёк нельзя сделать основным: Telegram принимает только кошельки, созданные в Telegram.",
+                    "This wallet cannot become the main one: Telegram accepts only wallets created in Telegram."
+                ))
+            default:
+                presentWalletAuthorizationError(environment: environment, error, window: targetWindow, fallbackTitle: L.wallet.importControllerImportFailedTitle, fallbackText: L.wallet.importControllerImportFailedInfo + " (\(error))")
+            }
+        }
+        previousPhraseDisposable.set((walletModalProgress(signal: walletContext.previousWalletRecoveryPhrase(id: wallet.id), for: targetWindow)
+        |> deliverOnMainQueue).start(next: { [weak self] words in
+            alkuWalletsTrace("makePrimary phrase words=%d", words.count)
+            guard let self else { return }
+            self.previousPhraseDisposable.set(performWalletAuthorizedOperation(context: context, environment: environment, window: targetWindow, operation: { password in
+                importFlow.authorize()
+                |> mapToSignal { session in
+                    walletContext.importWallet(words: words, password: password, session: session)
+                }
+            }, next: { [weak self] info in
+                alkuWalletsTrace("makePrimary done address=%@", info.address)
+                self?.isOpeningPreviousWalletPhrase = false
+                importFlow.end()
+                self?.reloadPreviousWallets()
+                environment.showModalText(for: targetWindow, text: alkuL("Кошелёк стал основным.", "The wallet is now your main wallet."))
+            }, failed: fail))
+        }, error: { error in
+            fail(error)
+        }))
+    }
+
+    /// AlkuGram: deletes a wallet kept on this Mac (its keys); the funds stay on chain.
+    func forgetPrevious(_ id: String) {
+        let targetWindow = window
+        let environment = self.environment
+        guard let picked = previousWallets.first(where: { $0.id == id }) else { return }
+        let ids = previousWallets.filter { $0.address == picked.address }.map(\.id)
+        guard !ids.isEmpty else { return }
+        let signal = combineLatest(ids.map { walletContext.forgetPreviousWallet(id: $0) })
+        previousPhraseDisposable.set((signal |> deliverOnMainQueue).start(error: { _ in
+            environment.alert(for: targetWindow, header: alkuL("Не получилось", "Could Not Forget"), info: L.wallet.settingsControllerCheckNetwork)
+        }, completed: { [weak self] in
+            self?.reloadPreviousWallets()
+        }))
+    }
+
     func deleteWallet() {
         abandonWalletFlow()
         let targetWindow = window
@@ -737,6 +867,14 @@ func walletSettingsLoomLibrary(context: any AccountContextProtocol, environment:
     libraries.implementAction("wallet.openPrevious") { args, call in
         flow.attach(call)
         flow.showPreviousWallet(args.first?.text ?? "")
+    }
+    libraries.implementAction("wallet.makePrimary") { args, call in
+        flow.attach(call)
+        flow.makePrimary(args.first?.text ?? "")
+    }
+    libraries.implementAction("wallet.forgetPrevious") { args, call in
+        flow.attach(call)
+        flow.forgetPrevious(args.first?.text ?? "")
     }
     libraries.implementAction("wallet.confirm") { args, call in
         guard args.count == 5 else { return }

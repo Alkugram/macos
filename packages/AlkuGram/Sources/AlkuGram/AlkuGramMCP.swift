@@ -131,6 +131,11 @@ public enum AlkuGramMCP {
                 }
             }
             var description = tool["description"] as? String ?? ""
+            if name == "send_file" {
+                // The MCP client runs on this Mac: AlkuGram reads the file at path itself.
+                description = "Send a file from this Mac to a chat: a document, a photo, a video, audio or a voice message (.ogg). path is an absolute path on this Mac (~ allowed); AlkuGram reads it itself, up to Telegram's limit (2 GB, 4 GB with Premium)."
+                properties["path"] = ["type": "string", "description": "Absolute path of the file on this Mac, e.g. /Users/me/Movies/clip.mp4."]
+            }
             if (tool["rule"] as? String) == "confirm" {
                 description += alkuL(" (AlkuGram попросит подтверждение.)", " (AlkuGram asks for confirmation.)")
             }

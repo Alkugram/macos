@@ -1,8 +1,37 @@
 # AlkuGram for macOS
 
 The macOS client of AlkuGram, built on the official Telegram for macOS sources
-(`github.com/TelegramMessenger/telegram-macos`, forked at `5611693`, 2026-11-04; upstream merged up to `048f6f11`,
-2026-12-05).
+(`github.com/TelegramMessenger/telegram-macos`, forked at `5611693`, 2026-11-04; upstream merged up to `46a3378e`,
+Telegram for macOS 13.5.0, 2026-12-10).
+
+Merging 13.5.0 changed three things to keep in mind:
+
+- **LocalAgent moved out** to the submodule `tools/agent-harness` (Dictator). AlkuGram's two edits there are a local,
+  uncommitted patch in that submodule and must be re-applied after every `git submodule update`:
+  `Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift` (app group `H8492R34VT.com.alkugram.macos`) and
+  `DictatorAssets.swift` (the production public key only). Since the MCP work the patch also covers MCP's full
+  mini-app and reading access and local-file `send_file`; the whole patch is kept in
+  `scripts/agent-harness-alkugram.patch` (`git -C tools/agent-harness apply ../../scripts/agent-harness-alkugram.patch`).
+- **ChatController was split** into `ChatController+Reading.swift`, `+SendingActions.swift` and others. AlkuGram's chat
+  hooks are in `ChatController+AlkuGram.swift` (voice as text, back to unread) and `+SendingActions.swift` (long text,
+  plugins' onOutgoing, hidden messages).
+- **Loom libraries are a JSON catalog** (`LoomTelegram/Resources/TelegramLibraries.json`): AlkuGram's `alkugram`
+  library and the wallet's `setCardDesign` are entries there (`AlkuGramLibraries.swift` still declares `alkugram`).
+- `submodules/Sparkle` keeps a local `MACOSX_DEPLOYMENT_TARGET = 12.0` in `Configurations/ConfigCommon.xcconfig`.
+- **13.5 needs a newer core than public Telegram-iOS.** Upstream's `scripts/prepare-telegram-ios.sh` applies
+  `scripts/telegram-ios-macos.patch` (122k lines: Lean sync core, MediaBox encryption with an on-disk migration,
+  sqlcipher, feed settings, the gift marketplace) to the core; it does not apply to AlkuGram's core and is NOT applied.
+  Only what the app needs to build was brought over: the marketplace across collections in `ResaleGiftsContext`
+  (core submodule, the same request flags as upstream's patch) and, for News settings, the stand-ins in
+  `NewsUI/NewsFeedSettingsCompat.swift` (no settings, as if the server sent none). So `scripts/configure_frameworks.sh`
+  fails at its first step; to rebuild prebuilt libraries run a copy without the `prepare-telegram-ios.sh` and
+  `prepare-lean-sync-core.py` lines.
+- **OpenSSL 3.5.10.** 13.5 moved to it: `core-xprojects/openssl/build` was rebuilt (`ARCHS="arm64 x86_64"
+  MACOSX_DEPLOYMENT_TARGET=12.0 sh OpenSSLEncryption/build.sh …` from `core-xprojects/openssl`), its headers synced
+  into the two `SharedHeaders/openssl/include`, and webrtc and tde2e rebuilt against it.
+- **Updates come only from AlkuGram's feed.** `TelegramDisableUpdateChannel` is set in `Info.plist`: without it a
+  signed-in client reads Telegram's own feed from the `macos_stable_updates_xml` channel, which fails AlkuGram's key
+  ("The update feed signature is not valid").
 
 ## How the iOS work reaches this client
 
@@ -76,10 +105,19 @@ it lists only the features that work on macOS.
 | Voice as text | ✓ | ✓ | `ChatController.alkuGramVoiceAsText`: incoming voice shows its transcript; a new one needs Premium or on-device transcription |
 | Real owner of a gift NFT | — | ✓ | Telegram sends the NFT's own address as owner for some TON gifts; `AlkuGram/AlkuGramNftOwner.swift` asks tonapi.io |
 | AlkuGram strings follow Telegram's language | ✓ | ✓ | `alkuGramSetLanguageCode` from `languageSignal` in `AppDelegate.applicationDidFinishLaunching` (was the system language) |
+| Website in a browser-sized window or full screen | — | ✓ | site "…" menu ▸ Full Screen, Browser Window / Compact Window: `WebappBrowser.setBrowserSize` (up to 1280×900, 85 % of the screen), remembered in `alkugram.browserWindowLarge` and applied when the next site loads (`WebsiteLoomLibrary`) |
 | Gift market prices | ✓ | ✓ | `AlkuGram/AlkuGramGiftMarket.swift` (copy of iOS build 318: Portals + MRKT through their signed main web views, `alkuGramValuate`, USD from KuCoin); rows in `StarsUI/StarGiftNftLoomLibrary.swift` (floors beside Model / Backdrop with the backdrop colour, Value ≈, Range, Listed, Sales 7 days, Market link). Toggle AlkuGram ▸ Wallet ▸ Marketplace Prices (`giftMarketPrices`, off by default) |
 | Collectible username/number: purchase-day USD | ✓ | ✓ | `AlkuGram/AlkuGramPurchaseRate.swift` (KuCoin hourly candle), shown in `MonetizationUI/FragmentCollectibleLoomLibrary.swift` |
 | Membership notice opens the profile anywhere, inline bot music in results | ✓ | — | Mac's drawn service rows route clicks per region (`ChatLoomDrawnService.perform`); not done |
 | Offline when minimized, B/W theme, No Ads in News | ✓ | n/a | Mac is online only while active unless Always Online (`SharedWakeupManager`); B/W theme is Telegram for Mac's own; Mac has no News tab |
+| Edit history kept when a message is stored again (iOS 328) | ✓ | ✓ | core seed hook `mergeMessageTextAttributes` (Postbox `SeedConfiguration`, `SyncCore_StandaloneAccountTransaction`) |
+| Plugins get every incoming message, muted chats too (iOS 328) | ✓ | ✓ | core `AccountStateManager.allIncomingMessages`; `AlkuGramPlugins.setup` subscribes to it |
+| Gift prices: MRKT sales in the estimate, sheet opens the market the gift is listed on | ✓ | ✓ | `AlkuGram/AlkuGramGiftMarket.swift` is the iOS 328 file without its UIKit swatch |
+| B/W theme: words added in an edit underlined | ✓ | ✓ | `ChatCompactAlkuGram.alkuGramApplyEditHistory` underlines when the accent is gray |
+| Hide the "ID · DC · registration" row | ✓ | ✓ | `showProfileIdRow` (Settings ▸ AlkuGram ▸ "ID in Profiles"), `UserInfoEntries` |
+| Collectible username card (palette from the name) | ✓ | ◐ | `AlkuGram/AlkuGramUsernameCard.swift`, card at the top of `fragment.collectible.loom`; no symbol pattern or Share menu |
+| Player: go to the track's message | ✓ | ✓ | Telegram for Mac's own: click the title in the player bar |
+| Send to groups as another account (paid) | ✓ | — | waits for the server side on iOS |
 | MCP for AI (Telegram tools) | — | ✓ | `AlkuGram/AlkuGramMCP.swift`: `Telegram --alkugram-mcp` is a stdio MCP server relaying to the running app over `~/Library/Application Support/AlkuGram/mcp.sock` (0600, peer uid checked); the app runs calls through upstream's `LocalAgentActionService` (the AI assistant's permission rules and confirmations), tools from Dictator's `telegram-tools.json`. Off by default: AlkuGram ▸ MCP for AI; each client name is allowed once in an alert. Tested: 303 tools listed, `my_profile` and `list_chats` |
 | Hidden messages | ✓ | ✓ (not tested with a second device) | `AlkuGram/AlkuGramHiddenCrypto.swift` (copy of iOS), `AlkuGram/AlkuGramHidden.swift` (key in the login keychain, directory `push.alkugram.lol/keys`), reveal in `ChatCompactTextEntry.replacementText`, send in `sendMessageWithAnalytics` (private chats), toggle in "…" ▸ Chat Rules, page AlkuGram ▸ Hidden Messages. Key-change warning before sending, … ▸ Chat Rules ▸ Verify Keys (emoji), cover words editor in AlkuGram ▸ Hidden Messages |
 | Update checker, crash reports | ✓ | ✓ (client) | `AlkuGram/AlkuGramUpdateChecker.swift` asks `/v1/app/latest?platform=macos` (the service only knows ios/android yet, so nothing shows); `AlkuGram/AlkuGramCrashReporter.swift` installed in `main.swift` before upstream's crash marker, sent to `/v1/crash` on next launch |

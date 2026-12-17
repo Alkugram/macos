@@ -1,7 +1,8 @@
 #!/bin/bash
-# Applies AlkuGram's local changes to two submodules (run once after `git submodule update --init --recursive`):
+# Applies AlkuGram's local changes to three submodules (run once after `git submodule update --init --recursive`):
 # telegram-ios: AccountManager.sharedQueue for the Mac app, package tweaks for Xcode 27;
-# Sparkle: macOS 12 deployment target.
+# Sparkle: macOS 12 deployment target; agent-harness: AlkuGram's app group and MCP access (mini apps, reading,
+# local files).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 apply() {
@@ -15,3 +16,4 @@ apply() {
 }
 apply submodules/telegram-ios telegram-ios.patch
 apply submodules/Sparkle sparkle.patch
+apply tools/agent-harness agent-harness.patch

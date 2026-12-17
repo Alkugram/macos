@@ -2,7 +2,6 @@ import Cocoa
 import ColorPalette
 import CurrencyFormat
 import InputDataUI
-import LocalAnimations
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -11,7 +10,7 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramCore
 import TelegramIconsTheme
-import TelegramMedia
+import TelegramMediaResources
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
@@ -149,8 +148,23 @@ public enum FragmentCollectibleLoomLibrary {
                 }
                 return .record(fields)
             } ?? .null
+            // AlkuGram: a collectible username's card in iOS style, coloured by the username (as on Android).
+            let card: Value
+            if kind == "username" {
+                let palette = AlkuGramUsernameCardPalette.palette(username: subject)
+                card = .record([
+                    "center": .string(AlkuGramUsernameCardPalette.hex(palette.center)),
+                    "edge": .string(AlkuGramUsernameCardPalette.hex(palette.edge)),
+                    "pattern": .string(AlkuGramUsernameCardPalette.hex(palette.pattern)),
+                    "text": .string(AlkuGramUsernameCardPalette.hex(palette.text)),
+                    "subtitle": .string(alkuL("Коллекционный юзернейм · куплен \(date)", "Collectible username · bought \(date)")),
+                ])
+            } else {
+                card = .null
+            }
             func record(fiat: String) -> Value {
                 return .record([
+                    "card": card,
                     "ready": .bool(true),
                     "kind": .string(kind),
                     "subject": .string(subject),
@@ -228,7 +242,8 @@ private final class CollectibleImages: LoomImageSource {
             return LoomImageRequest { disposable.dispose() }
         }
         if name == Self.brilliantName {
-            let file = LocalAnimatedSticker.brilliant_static.file
+            let resource = LocalBundleResource(name: "brilliant_static", ext: "tgs")
+            let file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: MediaId.Id(resource.name.hashValue)), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/x-tgsticker", size: nil, attributes: [.Sticker(displayText: "", packReference: nil, maskData: nil), .Animated, .FileName(fileName: "telegram-animoji.tgs")], alternativeRepresentations: [])
             let dimensions = file.dimensions?.size ?? NSMakeSize(512, 512)
             let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: dimensions.aspectFitted(size), boundingSize: size, intrinsicInsets: NSEdgeInsets(), scale: scale)
             let signal = chatMessageAnimatedSticker(postbox: account.postbox, file: .standalone(media: file), small: false, scale: scale, size: dimensions.aspectFitted(NSMakeSize(64, 64)), fetched: true, thumbAtFrame: 0, isVideo: false)

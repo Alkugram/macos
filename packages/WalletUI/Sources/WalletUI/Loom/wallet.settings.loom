@@ -6,8 +6,9 @@ meta analytics = "wallet.settings"
 meta ready = "info"
 
 import wallet
+import ui
 
-state info = ["ready": false, "phase": "wallet", "canSign": false, "canExportPhrase": false, "canEnableBackup": false, "backupEnabled": false, "todayStart": 0, "previous": []] from wallet.settings()
+state info = ["ready": false, "phase": "wallet", "canSign": false, "canExportPhrase": false, "canEnableBackup": false, "backupEnabled": false, "todayStart": 0, "previous": [], "current": nil, "alku": [:]] from wallet.settings()
 
 func firstWallets(addresses, groups) = map(addresses, address => first(groups[address]))
 
@@ -31,6 +32,53 @@ func previousRows(wallets) {
 }
 
 on deleteConfirmed() { wallet.delete() }
+on addConfirmed() { wallet.delete() }
+state pickedWallet = ""
+on primaryConfirmed() { wallet.makePrimary(pickedWallet) }
+on forgetConfirmed() { wallet.forgetPrevious(pickedWallet) }
+
+// AlkuGram: several wallets. The account's wallet (the one Telegram shows on the profile) comes first,
+// then the other wallets kept on this Mac, then "Add Wallet".
+func walletRows() {
+    let current = info.current == nil ? [] : [["kind": "current", "id": "current", "address": join(map(chunk(info.current.groups, 6), line => join(line, " ")), "\n"), "subtitle": info.alku.currentSubtitle]]
+    let previous = map(previousRows(info.previous), item => ["kind": "previous", "id": item.id, "address": item.address, "subtitle": l10n("Wallet.SettingsController.PreviousWalletSubtitle", item.balance, item.lastUsed)])
+    return current + previous + [["kind": "add", "id": "add_wallet"]]
+}
+
+on walletMenu(pick) {
+    let action = pick[0]
+    let id = pick[1]
+    pickedWallet = id
+    if action == "primary" { wallet.confirm("primaryConfirmed", info.alku.primaryTitle, info.alku.primaryText, info.alku.primaryOk, l10n("Wallet.SettingsController.Cancel")) }
+    if action == "phrase" { wallet.openPrevious(id) }
+    if action == "forget" { wallet.confirm("forgetConfirmed", info.alku.forgetTitle, info.alku.forgetText, info.alku.forgetOk, l10n("Wallet.SettingsController.Cancel")) }
+}
+
+on walletOpen(id) {
+    ui.menu("walletMenu", [["title": info.alku.makePrimary, "id": ["primary", id], "icon": "menu_check"], ["title": l10n("Wallet.SettingsController.ShowSecretPhrase"), "id": ["phrase", id], "icon": "menu_lock"], ["separator": true], ["title": info.alku.forget, "id": ["forget", id], "icon": "menu_delete", "destructive": true]])
+}
+
+component WalletRow(address, subtitle, id, isCurrent) {
+    HStack(spacing: 0) {
+        VStack(spacing: 4, alignment: .leading) {
+            Text(address).font(.headline).monospaced()
+            Text(subtitle).font(.callout).color(isCurrent ? .accent : .secondary).lineLimit(2)
+        }.padding(top: 12, bottom: 11, trailing: 11)
+        Spacer()
+        if !isCurrent { RowNext().padding(top: 2) }
+    }.padding(h: rowInset).fillWidth().id(id).accessibility(replace(address, "\n", " "), role: "button", value: subtitle).onTap { if !isCurrent { emit("walletOpen", id) } }
+}
+
+component WalletRow(address, subtitle, id, isCurrent) {
+    HStack(spacing: 0) {
+        VStack(spacing: 4, alignment: .leading) {
+            Text(address).font(.headline).monospaced()
+            Text(subtitle).font(.callout).color(isCurrent ? .accent : .secondary).lineLimit(2)
+        }.padding(top: 12, bottom: 11, trailing: 11)
+        Spacer()
+        if !isCurrent { RowNext().padding(top: 2) }
+    }.padding(h: rowInset).fillWidth().id(id).accessibility(replace(address, "\n", " "), role: "button", value: subtitle).onTap { if !isCurrent { emit("walletOpen", id) } }
+}
 
 component PreviousWalletRow(address, spoken, subtitle, id) {
     HStack(spacing: 0) {
@@ -40,7 +88,7 @@ component PreviousWalletRow(address, spoken, subtitle, id) {
         }.padding(top: 12, bottom: 11, trailing: 11)
         Spacer()
         RowNext().padding(top: 2)
-    }.padding(h: 14).fillWidth().id(id).accessibility(spoken, role: "button", value: subtitle).onTap { wallet.openPrevious(id) }
+    }.padding(h: rowInset).fillWidth().id(id).accessibility(spoken, role: "button", value: subtitle).onTap { wallet.openPrevious(id) }
 }
 
 Screen {
@@ -71,22 +119,20 @@ Screen {
         Footer(text: info.phase == "failed" ? l10n("Wallet.SettingsController.DataUnreadable") : l10n("Wallet.SettingsController.SettingUp"))
         SectionGap()
     }
+    Header(text: info.alku.walletsHeader ?? l10n("Wallet.SettingsController.PreviousWalletsHeader"))
     Card {
-        ActionRow(title: l10n("Wallet.SettingsController.DeleteWallet"), id: "delete_wallet", color: "red").onTap {
-            wallet.confirm("deleteConfirmed", l10n("Wallet.SettingsController.DeleteWalletConfirmTitle"), l10n("Wallet.SettingsController.DeleteWalletConfirm"), l10n("Wallet.SettingsController.DeleteAnyway"), l10n("Wallet.SettingsController.Cancel"))
-        }
-    }
-    if count(info.previous) > 0 {
-        SectionGap()
-        Header(text: l10n("Wallet.SettingsController.PreviousWalletsHeader"))
-        Card {
-            List(spacing: 0) {
-                for item, i in previousRows(info.previous) key item.id {
-                    if i > 0 { RowSeparator() }
-                    PreviousWalletRow(address: item.address, spoken: replace(item.address, "\n", " "), subtitle: l10n("Wallet.SettingsController.PreviousWalletSubtitle", item.balance, item.lastUsed), id: item.id)
+        List(spacing: 0) {
+            for row, i in walletRows() key row.id {
+                if i > 0 { RowSeparator() }
+                if row.kind == "add" {
+                    ActionRow(title: info.alku.addWallet ?? l10n("Wallet.SettingsController.DeleteWallet"), id: "add_wallet").onTap {
+                        wallet.confirm("addConfirmed", info.alku.addTitle, info.alku.addText, info.alku.addOk, l10n("Wallet.SettingsController.Cancel"))
+                    }
+                } else {
+                    WalletRow(address: row.address, subtitle: row.subtitle, id: row.id, isCurrent: row.kind == "current")
                 }
             }
         }
-        Footer(text: l10n("Wallet.SettingsController.PreviousWalletsInfo"))
     }
+    Footer(text: info.alku.walletsInfo ?? l10n("Wallet.SettingsController.PreviousWalletsInfo"))
 }

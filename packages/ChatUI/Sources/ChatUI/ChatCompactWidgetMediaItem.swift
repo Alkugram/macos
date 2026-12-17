@@ -1,6 +1,7 @@
 import AlkuGram
 import Cocoa
 import AlertsUI
+import LockdownDialogs
 import ChatHistoryModel
 import ChatModeTypes
 import HTMLBubbles

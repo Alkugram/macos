@@ -114,6 +114,7 @@ private func pages() -> [Page] {
         ]),
         Page(id: "editsAndDeletes", title: alkuL("Удалённые и изменённые", "Deleted and Edited"), summary: alkuL("Удалённые сообщения и история правок", "Deleted messages and edit history"), footer: alkuL("Удалённые и прежние версии сообщений сохраняются только на этом устройстве, пока AlkuGram их видел.", "Deleted messages and earlier versions are kept only on this device, for what AlkuGram has seen."), rows: [
             .toggle(ToggleRow(id: "deletedMark", title: alkuL("Значок 🗑 у удалённых", "🗑 Mark on Deleted"), info: alkuL("Отмечать сообщения, которые собеседник удалил", "Mark messages the other person deleted"), keyPath: \.showDeletedMark)),
+            .toggle(ToggleRow(id: "profileIdRow", title: alkuL("ID в профиле", "ID in Profiles"), info: alkuL("Строка «ID · DC · регистрация» в профилях пользователей", "The \u{201C}ID · DC · registration\u{201D} row in user profiles"), keyPath: \.showProfileIdRow)),
             .toggle(ToggleRow(id: "dimDeleted", title: alkuL("Полупрозрачные удалённые", "Dim Deleted Messages"), info: alkuL("Рисовать удалённые сообщения приглушённо", "Draw deleted messages dimmed"), keyPath: \.dimDeletedMessages)),
             .toggle(ToggleRow(id: "editedMark", title: alkuL("Значок ✏️ у изменённых", "✏️ Mark on Edited"), info: alkuL("Отмечать изменённые сообщения значком", "Mark edited messages with an icon"), keyPath: \.showEditedMark)),
             .toggle(ToggleRow(id: "editHistory", title: alkuL("История правок", "Edit History"), info: alkuL("Показывать прежние версии текста зачёркнутыми", "Show previous versions of the text crossed out"), keyPath: \.showEditHistory)),
@@ -148,6 +149,8 @@ private func pages() -> [Page] {
         ]),
         Page(id: "mcp", title: alkuL("MCP для ИИ", "MCP for AI"), summary: alkuL("Claude и другие ИИ управляют Telegram", "Claude and other AI tools use Telegram"), footer: alkuL("Открывает ИИ-клиентам (Claude Code и другим MCP) действия Telegram: чаты, сообщения, профили, подарки, поиск — около 340 инструментов встроенного ИИ-ассистента. Действуют его права (Настройки ▸ ИИ-ассистент); отправка и удаление спрашивают подтверждение. Каждому новому клиенту AlkuGram задаст вопрос. Подключение: скопируйте команду и выполните её в Терминале. Нужен установленный Dictator.app (каталог инструментов).", "Gives AI clients (Claude Code and other MCP clients) Telegram's actions: chats, messages, profiles, gifts, search — about 340 tools of the built-in AI assistant. Its permissions apply (Settings ▸ AI Assistant); sending and deleting ask for confirmation. AlkuGram asks about each new client. To connect, copy the command and run it in Terminal. Needs Dictator.app installed (the tool catalog)."), rows: [
             .toggle(ToggleRow(id: "mcpServer", title: alkuL("MCP-сервер", "MCP Server"), info: alkuL("Слушать подключения ИИ-клиентов, пока AlkuGram открыт", "Listen for AI clients while AlkuGram is open"), keyPath: \.mcpServer)),
+            .toggle(ToggleRow(id: "mcpMiniApps", title: alkuL("Полный доступ к мини-приложениям", "Full Access to Mini Apps"), info: alkuL("ИИ читает, нажимает, вводит текст и запускает скрипты в открытых мини-приложениях без вопросов. Оплата, переводы и подтверждения всё равно спрашивают.", "AI reads, clicks, types and runs scripts in open mini apps without asking. Payments, transfers and confirmations still ask."), keyPath: \.mcpMiniApps)),
+            .toggle(ToggleRow(id: "mcpReading", title: alkuL("Полный доступ к чтению", "Full Access to Reading"), info: alkuL("ИИ читает чаты, профили, подарки и Избранное без вопросов, до 500 сообщений за раз. Отправка и удаление по-прежнему спрашивают; заблокированные для ИИ чаты закрыты.", "AI reads chats, profiles, gifts and Saved Messages without asking, up to 500 messages at a time. Sending and deleting still ask; chats blocked for AI stay closed."), keyPath: \.mcpReading)),
             .choice(ChoiceRow(id: "mcpCommand", title: alkuL("Команда для Claude Code", "Command for Claude Code"), keyPath: \.mcpZero, options: [(0, alkuL("Скопировать", "Copy")), (1, alkuL("Скопировать", "Copy"))])),
             .choice(ChoiceRow(id: "mcpClients", title: alkuL("Разрешённые клиенты", "Allowed Clients"), keyPath: \.mcpZero, options: [(0, alkuL("Показать", "Show")), (1, alkuL("Сбросить все", "Revoke All"))])),
         ]),
@@ -458,6 +461,18 @@ extension AlkuGramSettings {
     fileprivate var mcpServer: Bool {
         get { AlkuGramMCP.isEnabled }
         set { AlkuGramMCP.isEnabled = newValue }
+    }
+
+    /// MCP's full access to mini apps (read by LocalAgentPermissions.rule).
+    fileprivate var mcpMiniApps: Bool {
+        get { UserDefaults.standard.bool(forKey: "AlkuGramMiniAppsFullAccess") }
+        set { UserDefaults.standard.set(newValue, forKey: "AlkuGramMiniAppsFullAccess") }
+    }
+
+    /// MCP's full read access (read by LocalAgentPermissions.rule and LocalAgentPolicySource).
+    fileprivate var mcpReading: Bool {
+        get { UserDefaults.standard.bool(forKey: "AlkuGramFullReadAccess") }
+        set { UserDefaults.standard.set(newValue, forKey: "AlkuGramFullReadAccess") }
     }
 
     /// Action rows drawn as choices: nothing is stored.

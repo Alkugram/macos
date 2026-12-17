@@ -1,0 +1,223 @@
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/AIAssistantMarkdown.swift b/Packages/LocalAgent/Sources/LocalAgent/AIAssistantMarkdown.swift
+index 978b222..430b6a4 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/AIAssistantMarkdown.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/AIAssistantMarkdown.swift
+@@ -83,12 +83,37 @@ public enum AIAssistantMarkdown {
+                 continue
+             }
+             if atLineStart && source.matches(quote, at: i) {
+-                let lineEnd = chars[i...].firstIndex(of: newline) ?? count
+-                if lineEnd > i + 2 {
++                // Consecutive quoted lines make one quote, as in Markdown: "> a\n>\n> b" is a single block with an empty
++                // line inside. A line of a lone ">" (or "> ") belongs to the quote only between quoted lines.
++                var lines: [Range<Int>] = []
++                var cursor = i
++                var end = i
++                while cursor < count {
++                    let lineEnd = chars[cursor...].firstIndex(of: newline) ?? count
++                    if source.matches(quote, at: cursor) {
++                        lines.append(cursor + 2 ..< max(cursor + 2, lineEnd))
++                    } else if chars[cursor] == quote[0] && (cursor + 1 == lineEnd || (cursor + 2 == lineEnd && chars[cursor + 1] == space)) {
++                        lines.append(lineEnd ..< lineEnd)
++                    } else {
++                        break
++                    }
++                    end = lineEnd
++                    cursor = lineEnd + 1
++                }
++                while let last = lines.last, last.isEmpty {
++                    lines.removeLast()
++                }
++                if let last = lines.last {
++                    end = last.upperBound
+                     let begin = out.count
+-                    out.append(contentsOf: chars[i + 2 ..< lineEnd])
++                    for (index, line) in lines.enumerated() {
++                        if index > 0 {
++                            out.append(newline)
++                        }
++                        out.append(contentsOf: chars[line])
++                    }
+                     entities.append(MessageTextEntity(range: begin ..< out.count, type: .BlockQuote(isCollapsed: false)))
+-                    i = lineEnd
++                    i = end
+                     atLineStart = false
+                     continue
+                 }
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift
+index 3a6ecda..1c2e068 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift
+@@ -137,7 +137,7 @@ public enum LocalAgentGroupEvent: ValueEquatable {
+ }
+ 
+ public struct LocalAgentClient {
+-    public static let appGroup = "6N38VWS5BX.ru.keepcoder.Telegram"
++    public static let appGroup = "H8492R34VT.com.alkugram.macos"
+     public static let groupTurnEndedEarly = L.localAgent.clientTheGroupTurnEndedBeforeEveryAgentFinished
+     public static let sandboxedSocketName = "agent-harness.sock"
+     public static var serverRequirement: String?
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineActions.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineActions.swift
+index ddc8c9a..8ebd6c6 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineActions.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineActions.swift
+@@ -16,6 +16,8 @@ public struct LocalAgentFile: Equatable {
+     public let kind: Kind
+     public let mimeType: String?
+     public let payload: LocalAgentPayload?
++    /// AlkuGram: a file on this Mac given by an MCP client, sent from where it is (no staging copy).
++    public var sourcePath: String? = nil
+ 
+     public init(name: String, data: Data, kind: Kind, mimeType: String? = nil) {
+         self.name = name
+@@ -199,8 +201,17 @@ public extension LocalAgentEnvironment {
+ 
+ }
+ 
++/// AlkuGram: a file on this Mac, put in send_file's `data` by the MCP bridge (JSON can never produce it, so only
++/// AlkuGram MCP can hand the app a local path). Sent up to Telegram's own limit instead of 40 MB.
++public final class LocalAgentLocalFile {
++    public let url: URL
++    public init(url: URL) { self.url = url }
++}
++
+ extension LocalAgentActionDispatcher {
+     public static let maxFileBytes = 40 * 1024 * 1024
++    /// Telegram's upload limit (2 GB; 4 GB with Premium, which the server enforces itself).
++    public static let maxLocalFileBytes: Int64 = 4000 * 1024 * 1024
+ 
+     func performEngine(action: String, params: [String: Any], rule: LocalAgentRule, permissions: LocalAgentPermissions) -> Result<Any, LocalAgentActionError>? {
+         for area in [LocalAgentActionDispatcher.performChats, LocalAgentActionDispatcher.performMessages, LocalAgentActionDispatcher.performNews, LocalAgentActionDispatcher.performAppearance, LocalAgentActionDispatcher.performInsights, LocalAgentActionDispatcher.performStories, LocalAgentActionDispatcher.performAccount, LocalAgentActionDispatcher.performHousekeeping, LocalAgentActionDispatcher.performContacts, LocalAgentActionDispatcher.performBots, LocalAgentActionDispatcher.performGroups, LocalAgentActionDispatcher.performComments, LocalAgentActionDispatcher.performGifts, LocalAgentActionDispatcher.performReading, LocalAgentActionDispatcher.performLists, LocalAgentActionDispatcher.performBusiness, LocalAgentActionDispatcher.performChannelMessages, LocalAgentActionDispatcher.performJoinRequests, LocalAgentActionDispatcher.performAdmin, LocalAgentActionDispatcher.performMiniApps, LocalAgentActionDispatcher.performFolderLinks, LocalAgentActionDispatcher.performStoryArchive, LocalAgentActionDispatcher.performStorage, LocalAgentActionDispatcher.performInviteLinks, LocalAgentActionDispatcher.performReport, LocalAgentActionDispatcher.performLiveLocation, LocalAgentActionDispatcher.performChatCleanup, LocalAgentActionDispatcher.performAppSettings, LocalAgentActionDispatcher.performChatTranslation, LocalAgentActionDispatcher.performChatTools, LocalAgentActionDispatcher.performChatSettings, LocalAgentActionDispatcher.performNameColor, LocalAgentActionDispatcher.performAffiliate, LocalAgentActionDispatcher.performProfileExtras, LocalAgentActionDispatcher.performSounds, LocalAgentActionDispatcher.performStickerSet, LocalAgentActionDispatcher.performChatImport, LocalAgentActionDispatcher.performCommunities, LocalAgentActionDispatcher.performMyBots, LocalAgentActionDispatcher.performNetworkUsage, LocalAgentActionDispatcher.performMacLocation, LocalAgentActionDispatcher.performQRCode, LocalAgentActionDispatcher.performPersonalChannel, LocalAgentActionDispatcher.performProfileMusic, LocalAgentActionDispatcher.performScreen, LocalAgentActionDispatcher.performSwitchAccount, LocalAgentActionDispatcher.performQuickReaction, LocalAgentActionDispatcher.performProfilePhotos, LocalAgentActionDispatcher.performArchiveSettings, LocalAgentActionDispatcher.performFolderOrder, LocalAgentActionDispatcher.performSavedStickers, LocalAgentActionDispatcher.performCloseFriends, LocalAgentActionDispatcher.performPrivacyExceptions, LocalAgentActionDispatcher.performFrequentContacts, LocalAgentActionDispatcher.performCallHistory, LocalAgentActionDispatcher.performStoryStealth, LocalAgentActionDispatcher.performStickerOrder, LocalAgentActionDispatcher.performMentions, LocalAgentActionDispatcher.performMutedChats, LocalAgentActionDispatcher.performScreenshot, LocalAgentActionDispatcher.performShortcuts, LocalAgentActionDispatcher.performWidgets, LocalAgentActionDispatcher.performPlayer, LocalAgentActionDispatcher.performStarsSubscriptions, LocalAgentActionDispatcher.performStarsHistory, LocalAgentActionDispatcher.performMessageCounts, LocalAgentActionDispatcher.performPeopleInsight, LocalAgentActionDispatcher.performAudience, LocalAgentActionDispatcher.performLookups, LocalAgentActionDispatcher.performDownloads, LocalAgentActionDispatcher.performCallControl, LocalAgentActionDispatcher.performSettingsSearch, LocalAgentActionDispatcher.performDrafts, LocalAgentActionDispatcher.performDefaultAutoDelete, LocalAgentActionDispatcher.performWebSessions, LocalAgentActionDispatcher.performOpenProfile, LocalAgentActionDispatcher.performNavigation, LocalAgentActionDispatcher.performAccountLists, LocalAgentActionDispatcher.performReactionNotifications, LocalAgentActionDispatcher.performFeaturedAndReceipt, LocalAgentActionDispatcher.performDownloadStart, LocalAgentActionDispatcher.performDoNotTranslate, LocalAgentActionDispatcher.performViewer, LocalAgentActionDispatcher.performRecognizeText, LocalAgentActionDispatcher.performFolderLinkAndStickers, LocalAgentActionDispatcher.performStorySearch, LocalAgentActionDispatcher.performAppIcon, LocalAgentActionDispatcher.performMemberTag, LocalAgentActionDispatcher.performUsernames, LocalAgentActionDispatcher.performChatExportHtml, LocalAgentActionDispatcher.performNewsFeedback, LocalAgentActionDispatcher.performSelectMessages, LocalAgentActionDispatcher.performCustomEmojiSend, LocalAgentActionDispatcher.performUIControl, LocalAgentActionDispatcher.performLoom, LocalAgentActionDispatcher.performAddons] {
+@@ -374,11 +385,25 @@ extension LocalAgentActionDispatcher {
+             }
+         case "send_file":
+             return chat(params, permissions: permissions).flatMap { chat in
+-                guard let data = LocalAgentFileTransfer.bytes(params["data"]), !data.isEmpty else {
+-                    return .failure(.invalid("the file is missing or empty; pass path to a file in your VM"))
+-                }
+-                guard data.count <= LocalAgentActionDispatcher.maxFileBytes else {
+-                    return .failure(.invalid("files are at most 40 MB"))
++                let local = params["data"] as? LocalAgentLocalFile
++                let data: Data
++                if let local {
++                    let size = ((try? FileManager.default.attributesOfItem(atPath: local.url.path))?[.size] as? NSNumber)?.int64Value ?? 0
++                    guard size > 0, let mapped = try? Data(contentsOf: local.url, options: .alwaysMapped) else {
++                        return .failure(.invalid("the file \(local.url.path) is missing, empty or unreadable"))
++                    }
++                    guard size <= LocalAgentActionDispatcher.maxLocalFileBytes else {
++                        return .failure(.invalid("Telegram sends files of at most 4 GB (2 GB without Premium)"))
++                    }
++                    data = mapped
++                } else {
++                    guard let bytes = LocalAgentFileTransfer.bytes(params["data"]), !bytes.isEmpty else {
++                        return .failure(.invalid("the file is missing or empty; pass path to a file in your VM"))
++                    }
++                    guard bytes.count <= LocalAgentActionDispatcher.maxFileBytes else {
++                        return .failure(.invalid("files are at most 40 MB"))
++                    }
++                    data = bytes
+                 }
+                 let name = LocalAgentActionDispatcher.fileName(params["name"] ?? params["path"])
+                 let kind: LocalAgentFile.Kind
+@@ -395,13 +420,13 @@ extension LocalAgentActionDispatcher {
+                     return .failure(.invalid("caption is at most 1024 characters"))
+                 }
+                 let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+-                let preview = AIAssistantRecord.IncomingFile(name: name, mimeType: LocalAgentCompatibility.mimeType(for: name), data: data)
++                let preview: AIAssistantRecord.IncomingFile? = data.count <= LocalAgentActionDispatcher.maxFileBytes ? AIAssistantRecord.IncomingFile(name: name, mimeType: LocalAgentCompatibility.mimeType(for: name), data: data) : nil
+                 let confirmation = LocalAgentConfirmation(title: L.localAgent.engineActionsSendTo(chat.title), text: L.localAgent.engineActionsSendTo2(kind == .photo ? L.localAgent.engineActionsPhotoAbove : L.localAgent.engineActionsShownAbove(name, size), chat.title, caption.map { L.localAgent.engineActionsWithThisCaption($0) } ?? L.localAgent.engineActionsNothingIsSentUntilYouTapSend), actionTitle: L.localAgent.engineActionsSend, preview: preview, draft: LocalAgentConfirmation.Draft(chat: chat.title, text: caption ?? "", peer: Int64(chat.id), tool: "send_file", params: LocalAgentActionDispatcher.draftParams("send_file", params, chat: chat, name: name)))
+                 if self.handOff(rule, confirmation) {
+                     return .success(["drafted": name, "awaiting_user": true, "chat": chat.json, "note": LocalAgentActionDispatcher.handedOffNote])
+                 }
+                 return self.confirmIfNeeded(rule, confirmation).flatMap {
+-                    self.environment.sendFile(LocalAgentFile(name: name, data: data, kind: kind), caption: caption, to: chat, topic: self.topic(params)).map { .failure(.failed($0)) } ?? .success(["sent": name, "as": kind.rawValue, "bytes": data.count, "chat": chat.json])
++                    self.environment.sendFile({ var file = LocalAgentFile(name: name, data: local == nil ? data : Data(), kind: kind); file.sourcePath = local?.url.path; return file }(), caption: caption, to: chat, topic: self.topic(params)).map { .failure(.failed($0)) } ?? .success(["sent": name, "as": kind.rawValue, "bytes": data.count, "chat": chat.json])
+                 }
+             }
+         case "download_media":
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineService.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineService.swift
+index 4480315..2428181 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineService.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentEngineService.swift
+@@ -446,12 +446,17 @@ extension TelegramAgentEnvironment {
+         }
+         guard let parsed = importMarkdown(caption ?? "") else { return "could not format the caption" }
+         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-files/\(UUID().uuidString)", isDirectory: true)
+-        let url = folder.appendingPathComponent(file.name)
+-        do {
+-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+-            try file.data.write(to: url)
+-        } catch {
+-            return "could not stage the file"
++        var url = folder.appendingPathComponent(file.name)
++        if let sourcePath = file.sourcePath {
++            // AlkuGram: a file on this Mac is sent from where it is; Telegram reads it while it uploads.
++            url = URL(fileURLWithPath: sourcePath)
++        } else {
++            do {
++                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++                try file.data.write(to: url)
++            } catch {
++                return "could not stage the file"
++            }
+         }
+         guard let signal = AppActions.perform(.localAgentSendFile, context, (peerId, url.path, file.kind, parsed.text, parsed.entities, topic)) else {
+             return "sending files isn't available"
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPermissions.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPermissions.swift
+index be90143..248c0d9 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPermissions.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPermissions.swift
+@@ -178,6 +178,15 @@ public struct LocalAgentPermissions: Codable, Equatable {
+         return enabled && (isLockdown && (deniesAssistantAccess || LocalAgentPermissions.lockdownDeniedActions.contains(action)) || LocalAgentPermissions.lockdownCategory(for: action).map { LockdownMode.effectiveRule(for: $0, scope: .extended) == .never } == true)
+     }
+ 
++    /// AlkuGram: Settings ▸ AlkuGram ▸ MCP for AI ▸ "Full Access to Mini Apps". Mini app actions then run
++    /// without the per-action confirmation and the per-client write cap; clicks on what pays, sends or
++    /// confirms still ask (MiniAppActions), and Lockdown still applies.
++    public static let alkuGramMiniAppsFullAccessKey = "AlkuGramMiniAppsFullAccess"
++    /// AlkuGram: Settings ▸ AlkuGram ▸ MCP for AI ▸ "Full Access to Reading". Every reading action runs without
++    /// asking (writing still follows its rule); blocked chats stay blocked and Lockdown still applies.
++    public static let alkuGramFullReadAccessKey = "AlkuGramFullReadAccess"
++    public static let alkuGramMiniAppActions: Set<String> = ["mini_apps", "mini_app_read", "mini_app_click", "mini_app_type", "mini_app_scroll", "mini_app_button", "mini_app_script", "close_mini_app"]
++
+     public func rule(for action: String, chat: String? = nil) -> LocalAgentRule {
+         guard enabled, LocalAgentPermissions.defaultActions[action] != nil else {
+             return .deny
+@@ -189,6 +198,14 @@ public struct LocalAgentPermissions: Codable, Equatable {
+         if locked, LocalAgentPermissions.lockdownDeniedActions.contains(action) {
+             return .deny
+         }
++        if !locked, LocalAgentPermissions.alkuGramMiniAppActions.contains(action),
++           UserDefaults.standard.bool(forKey: LocalAgentPermissions.alkuGramMiniAppsFullAccessKey) {
++            return .allow
++        }
++        if !locked, !LocalAgentPermissions.isWrite(action), LocalAgentPermissions.lockdownCategory(for: action) == nil,
++           UserDefaults.standard.bool(forKey: LocalAgentPermissions.alkuGramFullReadAccessKey) {
++            return .allow
++        }
+         var base: LocalAgentRule
+         if fullAccess && !locked {
+             base = LocalAgentPermissions.destructiveActions.contains(action) ? .confirm : .allow
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPolicySource.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPolicySource.swift
+index 87dca5a..31c5ad7 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPolicySource.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentPolicySource.swift
+@@ -66,10 +66,15 @@ public final class LocalAgentPolicySource {
+         lock.lock()
+         let trusted = fromDictator
+         lock.unlock()
+-        guard let trusted else {
+-            return file.cappedToAsk()
++        var result = trusted.map { $0.meet(file) } ?? file.cappedToAsk()
++        // AlkuGram: "Full Access to Reading" reads 500 messages a page and Saved Messages without asking.
++        if UserDefaults.standard.bool(forKey: LocalAgentPermissions.alkuGramFullReadAccessKey) {
++            result.maxMessages = max(result.maxMessages, 500)
++            if result.savedMessages == .confirm {
++                result.savedMessages = .allow
++            }
+         }
+-        return trusted.meet(file)
++        return result
+     }
+ 
+     public func current() -> LocalAgentPermissions {

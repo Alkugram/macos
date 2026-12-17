@@ -6,7 +6,7 @@ import TelegramCore
 import Postbox
 import CoreText
 import SwiftSignalKit
-import TelegramMedia
+import LottiePlayer
 import TelegramTheme
 import TelegramContext
 import SceneEffects

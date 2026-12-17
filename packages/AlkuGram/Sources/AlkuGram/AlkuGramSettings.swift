@@ -9,6 +9,8 @@ public struct AlkuGramSettings: Equatable {
     public var unreadCountOnAvatars: Bool
     public var showSecondsInTime: Bool
     public var showDeletedMark: Bool
+    /// Show the "ID · DC · registration" row in user profiles.
+    public var showProfileIdRow: Bool
     public var dimDeletedMessages: Bool
     public var showEditedMark: Bool
     public var showEditHistory: Bool
@@ -82,6 +84,7 @@ public final class AlkuGramSettingsStore {
         case unreadCountOnAvatars = "alkugram.unreadCountOnAvatars"
         case showSecondsInTime = "alkugram.showSecondsInTime"
         case showDeletedMark = "alkugram.showDeletedMark"
+        case showProfileIdRow = "alkugram.showProfileIdRow"
         case dimDeletedMessages = "alkugram.dimDeletedMessages"
         case showEditedMark = "alkugram.showEditedMark"
         case showEditHistory = "alkugram.showEditHistory"
@@ -135,6 +138,7 @@ public final class AlkuGramSettingsStore {
             Key.unreadCountOnAvatars.rawValue: true,
             Key.showSecondsInTime.rawValue: true,
             Key.showDeletedMark.rawValue: true,
+            Key.showProfileIdRow.rawValue: true,
             Key.dimDeletedMessages.rawValue: true,
             Key.showEditedMark.rawValue: true,
             Key.showEditHistory.rawValue: true,
@@ -181,6 +185,7 @@ public final class AlkuGramSettingsStore {
             unreadCountOnAvatars: bool(.unreadCountOnAvatars),
             showSecondsInTime: bool(.showSecondsInTime),
             showDeletedMark: bool(.showDeletedMark),
+            showProfileIdRow: bool(.showProfileIdRow),
             dimDeletedMessages: bool(.dimDeletedMessages),
             showEditedMark: bool(.showEditedMark),
             showEditHistory: bool(.showEditHistory),
@@ -244,6 +249,7 @@ public final class AlkuGramSettingsStore {
         d.set(updated.unreadCountOnAvatars, forKey: Key.unreadCountOnAvatars.rawValue)
         d.set(updated.showSecondsInTime, forKey: Key.showSecondsInTime.rawValue)
         d.set(updated.showDeletedMark, forKey: Key.showDeletedMark.rawValue)
+        d.set(updated.showProfileIdRow, forKey: Key.showProfileIdRow.rawValue)
         d.set(updated.dimDeletedMessages, forKey: Key.dimDeletedMessages.rawValue)
         d.set(updated.showEditedMark, forKey: Key.showEditedMark.rawValue)
         d.set(updated.showEditHistory, forKey: Key.showEditHistory.rawValue)

@@ -1,5 +1,5 @@
 diff --git a/Configurations/ConfigCommon.xcconfig b/Configurations/ConfigCommon.xcconfig
-index 5d7040cc..391dd3ec 100644
+index 8ba4762a..689d6fc7 100644
 --- a/Configurations/ConfigCommon.xcconfig
 +++ b/Configurations/ConfigCommon.xcconfig
 @@ -46,7 +46,7 @@ SPARKLE_COPY_LOCALIZATIONS = 1

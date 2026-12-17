@@ -11,6 +11,53 @@ index 071ffd3a4c..1640c46550 100644
 +            path: "Sources/"),
      ]
  )
+diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
+index d2807574ea..ace100734d 100644
+--- a/submodules/Postbox/Sources/MessageHistoryTable.swift
++++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
+@@ -1892,6 +1892,9 @@ final class MessageHistoryTable: Table {
+             
+             var updatedAttributes = message.attributes
+             self.seedConfiguration.mergeMessageAttributes(previousAttributes, &updatedAttributes)
++            if index.id == message.index.id {
++                self.seedConfiguration.mergeMessageTextAttributes(previousMessage.text, message.text, previousAttributes, &updatedAttributes)
++            }
+             
+             self.valueBox.remove(self.table, key: self.key(index), secure: true)
+             
+diff --git a/submodules/Postbox/Sources/SeedConfiguration.swift b/submodules/Postbox/Sources/SeedConfiguration.swift
+index 06fa72bd12..c5a79ee510 100644
+--- a/submodules/Postbox/Sources/SeedConfiguration.swift
++++ b/submodules/Postbox/Sources/SeedConfiguration.swift
+@@ -50,6 +50,10 @@ public final class SeedConfiguration {
+     public let getGlobalNotificationSettings: (Transaction) -> PostboxGlobalNotificationSettings?
+     public let defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings
+     public let mergeMessageAttributes: ([MessageAttribute], inout [MessageAttribute]) -> Void
++    /// Runs after `mergeMessageAttributes` whenever a stored message is overwritten: the previous text, the new text,
++    /// the previous attributes and the attributes about to be stored. Lets an app keep what it derives from the text
++    /// a message used to have (AlkuGram's edit history) on every path that rewrites a message, not only edits.
++    public let mergeMessageTextAttributes: (String, String, [MessageAttribute], inout [MessageAttribute]) -> Void
+     public let messageTags: (StoreMessageFlags, [MessageAttribute], [Media], MessageTags) -> (MessageTags, GlobalMessageTags)
+     public let decodeMessageThreadInfo: (CodableEntry) -> Message.AssociatedThreadInfo?
+     public let decodeAutoremoveTimeout: (CachedPeerData) -> Int32?
+@@ -125,7 +129,8 @@ public final class SeedConfiguration {
+         messageCounterKeptOutVersion: @escaping (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media]) = { _, attributes, media in (attributes, media) },
+         messageHistoryAnchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:],
+         initialMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none },
+-        storedMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor }
++        storedMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor },
++        mergeMessageTextAttributes: @escaping (String, String, [MessageAttribute], inout [MessageAttribute]) -> Void = { _, _, _, _ in }
+     ) {
+         self.globalMessageIdsPeerIdNamespaces = globalMessageIdsPeerIdNamespaces
+         self.initializeChatListWithHole = initializeChatListWithHole
+@@ -144,6 +149,7 @@ public final class SeedConfiguration {
+         self.getGlobalNotificationSettings = getGlobalNotificationSettings
+         self.defaultGlobalNotificationSettings = defaultGlobalNotificationSettings
+         self.mergeMessageAttributes = mergeMessageAttributes
++        self.mergeMessageTextAttributes = mergeMessageTextAttributes
+         self.messageTags = messageTags
+         self.decodeMessageThreadInfo = decodeMessageThreadInfo
+         self.decodeAutoremoveTimeout = decodeAutoremoveTimeout
 diff --git a/submodules/TelegramCore/Package.swift b/submodules/TelegramCore/Package.swift
 index 9b1878067a..ea0dbe93b6 100644
 --- a/submodules/TelegramCore/Package.swift
@@ -67,3 +114,336 @@ index 52a6edee29..ae549c54bd 100644
          var temporarySessionId: Int64 = 0
          arc4random_buf(&temporarySessionId, 8)
          var impl: AccountManagerImpl<Types>?
+diff --git a/submodules/TelegramCore/Sources/State/AccountStateEventHub.swift b/submodules/TelegramCore/Sources/State/AccountStateEventHub.swift
+index f8bdba4829..16356647d5 100644
+--- a/submodules/TelegramCore/Sources/State/AccountStateEventHub.swift
++++ b/submodules/TelegramCore/Sources/State/AccountStateEventHub.swift
+@@ -60,6 +60,13 @@ final class AccountStateEventHub {
+         return self.notificationMessagesPipe.signal()
+     }
+ 
++    /// AlkuGram: every message `addedIncomingMessageIds` names, muted chats included (`notificationMessages` drops what
++    /// would not notify). Plugins' `onIncoming` reads it; nothing else does, so notifications are unchanged.
++    private let allIncomingMessagesPipe = ValuePipe<[Message]>()
++    var allIncomingMessages: Signal<[Message], NoError> {
++        return self.allIncomingMessagesPipe.signal()
++    }
++
+     private let reactionNotificationsPipe = ValuePipe<[(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)]>()
+     var reactionNotifications: Signal<[(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)], NoError> {
+         return self.reactionNotificationsPipe.signal()
+@@ -228,10 +235,14 @@ final class AccountStateEventHub {
+     /// result reaches `notificationMessages` on the queue and is followed there by `completed`, then hands the
+     /// events that need no storage read to their pipes.
+     func dispatch(_ events: AccountFinalStateEvents, completed: @escaping () -> Void) {
+-        let signal = self.postbox.transaction { transaction -> [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] in
++        let signal = self.postbox.transaction { transaction -> ([([Message], PeerGroupId, Bool, MessageHistoryThreadData?)], [Message]) in
+             var messageList: [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] = []
++            var allIncoming: [Message] = []
+ 
+             for id in events.addedIncomingMessageIds {
++                if let message = transaction.getMessage(id) {
++                    allIncoming.append(message)
++                }
+                 let (messages, notify, _, _, threadData) = messagesForNotification(transaction: transaction, id: id, alwaysReturnMessage: false)
+                 if !messages.isEmpty {
+                     messageList.append((messages, .root, notify, threadData))
+@@ -255,13 +266,16 @@ final class AccountStateEventHub {
+                 }
+                 messageList.append((wasScheduledMessages, .root, true, threadData))
+             }
+-            return messageList
++            return (messageList, allIncoming)
+         }
+ 
+         let _ = (signal
+-        |> deliverOn(self.queue)).start(next: { [weak self] messages in
++        |> deliverOn(self.queue)).start(next: { [weak self] messages, allIncoming in
+             if let strongSelf = self {
+                 strongSelf.notificationMessagesPipe.putNext(messages)
++                if !allIncoming.isEmpty {
++                    strongSelf.allIncomingMessagesPipe.putNext(allIncoming)
++                }
+             }
+         }, completed: {
+             completed()
+diff --git a/submodules/TelegramCore/Sources/State/AccountStateManager.swift b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
+index c456728136..3f55c5dacc 100644
+--- a/submodules/TelegramCore/Sources/State/AccountStateManager.swift
++++ b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
+@@ -279,6 +279,10 @@ public final class AccountStateManager {
+         public var notificationMessages: Signal<[([Message], PeerGroupId, Bool, MessageHistoryThreadData?)], NoError> {
+             return self.eventHub.notificationMessages
+         }
++
++        public var allIncomingMessages: Signal<[Message], NoError> {
++            return self.eventHub.allIncomingMessages
++        }
+         
+         public var reactionNotifications: Signal<[(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)], NoError> {
+             return self.eventHub.reactionNotifications
+@@ -1245,6 +1249,13 @@ public final class AccountStateManager {
+             return impl.notificationMessages.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+         }
+     }
++
++    /// AlkuGram: every new incoming message, muted chats included (`notificationMessages` drops those).
++    public var allIncomingMessages: Signal<[Message], NoError> {
++        return self.impl.signalWith { impl, subscriber in
++            return impl.allIncomingMessages.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
++        }
++    }
+     
+     public var reactionNotifications: Signal<[(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)], NoError> {
+         return self.impl.signalWith { impl, subscriber in
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+index a010278231..4bef1cc3f7 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+@@ -304,6 +304,23 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
+         },
+         storedMessageHistoryAnchor: { transaction, peerId, _, anchor in
+             return storedMessageHistoryAnchor(transaction: transaction, peerId: peerId, anchor: anchor)
++        },
++        mergeMessageTextAttributes: { previousText, updatedText, previous, updated in
++            #if !ALKUGRAM_APPSTORE
++            // AlkuGram: a message rewritten by a history fill, a refetch or a feed page keeps its edit history, and
++            // a text that changed on the way counts as an edit (the edit update itself already added it; bots are
++            // filtered where the history is shown).
++            if updated.contains(where: { $0 is EditHistoryMessageAttribute }) {
++                return
++            }
++            var previousTexts = (previous.first(where: { $0 is EditHistoryMessageAttribute }) as? EditHistoryMessageAttribute)?.previousTexts ?? []
++            if previousText != updatedText && !previousText.isEmpty && previousTexts.last != previousText {
++                previousTexts.append(previousText)
++            }
++            if !previousTexts.isEmpty {
++                updated.append(EditHistoryMessageAttribute(previousTexts: Array(previousTexts.suffix(EditHistoryMessageAttribute.maxStoredVersions))))
++            }
++            #endif
+         }
+     )
+ }()
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+index 70ba9aa2c7..6a434642c9 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+@@ -4597,6 +4597,11 @@ private final class ResaleGiftsContextImpl {
+     private let disposable = MetaDisposable()
+     
+     private var sorting: ResaleGiftsContext.Sorting = .value
++    /// AlkuGram (Telegram for macOS 13.5's marketplace): the gifts of every listed collection at once
++    /// (`payments.getResaleStarGiftsMerged`) instead of `giftId`'s. Empty means all collections.
++    private var marketGiftIds: [Int64]?
++    private var sortDescending = false
++    private var query = ""
+     private var filterAttributes: [ResaleGiftsContext.Attribute] = []
+     private var currencyFilter: ResaleGiftsContext.CurrencyFilter = []
+     
+@@ -4625,11 +4630,16 @@ private final class ResaleGiftsContextImpl {
+         forCrafting: Bool,
+         currencyFilter: ResaleGiftsContext.CurrencyFilter,
+         onchainFixedSalesOnly: Bool,
+-        ownListingsExcluded: Bool
++        ownListingsExcluded: Bool,
++        marketGiftIds: [Int64]? = nil
+     ) {
+         self.queue = queue
+         self.account = account
+         self.giftId = giftId
++        self.marketGiftIds = marketGiftIds
++        if marketGiftIds != nil {
++            self.sorting = .date
++        }
+         self.forCrafting = forCrafting
+         self.onchainFixedSalesOnly = onchainFixedSalesOnly
+         self.ownListingsExcluded = ownListingsExcluded
+@@ -4660,6 +4670,9 @@ private final class ResaleGiftsContextImpl {
+         let ownListingsExcluded = self.ownListingsExcluded
+         let filterAttributes = self.filterAttributes
+         let currentAttributesHash = self.attributesHash
++        let marketGiftIds = self.marketGiftIds
++        let sortDescending = self.sortDescending
++        let query = self.query
+         
+         let dataState = self.dataState
+ 
+@@ -4708,7 +4721,28 @@ private final class ResaleGiftsContextImpl {
+             let attributesHash = currentAttributesHash ?? 0
+             flags |= (1 << 0)
+             
+-            let signal = network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
++            let request: Signal<Api.payments.ResaleStarGifts, MTRpcError>
++            if let marketGiftIds {
++                // payments.getResaleStarGiftsMerged (as in Telegram for macOS 13.5's core patch): sort_desc is
++                // flags.4 (for_craft there), stars_only or ton_only only for a single currency (both, or none, list
++                // everything), no fragment_only (flags.7 is the query).
++                var mergedFlags = flags & ~((1 << 4) | (1 << 5) | (1 << 6) | (1 << 7))
++                if sortDescending {
++                    mergedFlags |= (1 << 4)
++                }
++                if currencyFilter == .stars {
++                    mergedFlags |= (1 << 5)
++                } else if currencyFilter == .ton {
++                    mergedFlags |= (1 << 6)
++                }
++                if !query.isEmpty {
++                    mergedFlags |= (1 << 7)
++                }
++                request = network.request(Api.functions.payments.getResaleStarGiftsMerged(flags: mergedFlags, attributesHash: attributesHash, giftIds: marketGiftIds, attributes: apiAttributes, query: query.isEmpty ? nil : query, offset: initialNextOffset ?? "", limit: 36))
++            } else {
++                request = network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
++            }
++            let signal = request
+             |> map(Optional.init)
+             |> `catch` { _ -> Signal<Api.payments.ResaleStarGifts?, NoError> in
+                 return .single(nil)
+@@ -4866,11 +4900,43 @@ private final class ResaleGiftsContextImpl {
+         self.pushState()
+     }
+     
+-    func updateSorting(_ sorting: ResaleGiftsContext.Sorting) {
+-        guard self.sorting != sorting else {
++    func updateSorting(_ sorting: ResaleGiftsContext.Sorting, descending: Bool = false) {
++        guard self.sorting != sorting || self.sortDescending != descending else {
+             return
+         }
+         self.sorting = sorting
++        self.sortDescending = descending
++        self.dataState = .ready(canLoadMore: true, nextOffset: nil)
++        self.pushState()
++        
++        self.loadMore()
++    }
++
++    func updateQuery(_ query: String) {
++        guard self.marketGiftIds != nil, self.query != query else {
++            return
++        }
++        self.query = query
++        self.gifts = []
++        self.count = nil
++        self.dataState = .ready(canLoadMore: true, nextOffset: nil)
++        self.pushState()
++        
++        self.loadMore()
++    }
++
++    func updateMarketGiftIds(_ giftIds: [Int64]) {
++        guard let current = self.marketGiftIds, current != giftIds else {
++            return
++        }
++        self.marketGiftIds = giftIds
++        // The attributes and their counts belong to the collections picked.
++        self.filterAttributes = []
++        self.attributesHash = nil
++        self.attributes = []
++        self.attributeCount = [:]
++        self.gifts = []
++        self.count = nil
+         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+         self.pushState()
+         
+@@ -4968,6 +5034,9 @@ private final class ResaleGiftsContextImpl {
+     private func pushState() {
+         let state = ResaleGiftsContext.State(
+             sorting: self.sorting,
++            sortDescending: self.sortDescending,
++            query: self.query,
++            marketGiftIds: self.marketGiftIds,
+             filterAttributes: self.filterAttributes,
+             currencyFilter: self.currencyFilter,
+             gifts: self.gifts,
+@@ -5021,6 +5090,9 @@ public final class ResaleGiftsContext {
+         }
+         
+         public var sorting: Sorting
++        public var sortDescending: Bool
++        public var query: String
++        public var marketGiftIds: [Int64]?
+         public var filterAttributes: [Attribute]
+         public var currencyFilter: CurrencyFilter
+         public var starsOnly: Bool {
+@@ -5071,6 +5143,18 @@ public final class ResaleGiftsContext {
+             return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly, ownListingsExcluded: ownListingsExcluded)
+         })
+     }
++
++    /// AlkuGram: the marketplace across collections (Telegram for macOS 13.5): every listed gift of `marketGiftIds`'
++    /// collections, of all of them while it is empty, searchable by `updateQuery`. Stars and TON only.
++    public init(account: Account, marketGiftIds: [Int64], currencyFilter: ResaleGiftsContext.CurrencyFilter = []) {
++        self.forCrafting = false
++        
++        let queue = self.queue
++        let currencyFilter = currencyFilter.intersection([.stars, .ton])
++        self.impl = QueueLocalObject(queue: queue, generate: {
++            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: 0, forCrafting: false, currencyFilter: currencyFilter, onchainFixedSalesOnly: false, ownListingsExcluded: false, marketGiftIds: marketGiftIds)
++        })
++    }
+     
+     public func loadMore() {
+         self.impl.with { impl in
+@@ -5078,9 +5162,23 @@ public final class ResaleGiftsContext {
+         }
+     }
+     
+-    public func updateSorting(_ sorting: ResaleGiftsContext.Sorting) {
++    public func updateSorting(_ sorting: ResaleGiftsContext.Sorting, descending: Bool = false) {
+         self.impl.with { impl in
+-            impl.updateSorting(sorting)
++            impl.updateSorting(sorting, descending: descending)
++        }
++    }
++
++    /// AlkuGram: the marketplace's search text (a context made with `marketGiftIds` only).
++    public func updateQuery(_ query: String) {
++        self.impl.with { impl in
++            impl.updateQuery(query)
++        }
++    }
++
++    /// AlkuGram: the marketplace's collections, empty for all of them (a context made with `marketGiftIds` only).
++    public func updateMarketGiftIds(_ giftIds: [Int64]) {
++        self.impl.with { impl in
++            impl.updateMarketGiftIds(giftIds)
+         }
+     }
+     
+diff --git a/submodules/WalletContext/Sources/AlkuGramWalletOptions.swift b/submodules/WalletContext/Sources/AlkuGramWalletOptions.swift
+new file mode 100644
+index 0000000000..9ea2f074a5
+--- /dev/null
++++ b/submodules/WalletContext/Sources/AlkuGramWalletOptions.swift
+@@ -0,0 +1,10 @@
++import Foundation
++
++/// AlkuGram: options the wallet core reads that upstream Telegram does not have.
++public enum AlkuGramWalletOptions {
++    /// Keeps the wallet a replacement supersedes (a created, imported or re-selected wallet) in the
++    /// device's previous wallets, keys included, so it can be made the account's wallet again.
++    /// Upstream drops the keys of a wallet replaced from this device; AlkuGram's several wallets
++    /// (Wallet settings ▸ Wallets) need them. Forgetting a previous wallet still deletes its keys.
++    public static var keepsReplacedWallets = false
++}
+diff --git a/submodules/WalletContext/Sources/WalletEngineRuntime.swift b/submodules/WalletContext/Sources/WalletEngineRuntime.swift
+index a75f07fe0b..562fa30b1c 100644
+--- a/submodules/WalletContext/Sources/WalletEngineRuntime.swift
++++ b/submodules/WalletContext/Sources/WalletEngineRuntime.swift
+@@ -572,7 +572,7 @@ actor WalletEngineRuntime {
+         let client = try self.makeClient(config: config)
+         do {
+             try await self.storage.saveDescriptor(record)
+-            if archivePreviousWallet, let stored,
++            if archivePreviousWallet || AlkuGramWalletOptions.keepsReplacedWallets, let stored,
+                !walletEngineAddressesEqual(stored.address, serverAddress),
+                stored.recordId != record.recordId,
+                stored.secretRef != record.secretRef {
+@@ -599,7 +599,7 @@ actor WalletEngineRuntime {
+         let previous = try await self.storage.loadDescriptor()
+         try await self.storage.saveDescriptor(candidate)
+         try await self.storage.removeReplacementCandidate()
+-        if archivePreviousWallet, let previous,
++        if archivePreviousWallet || AlkuGramWalletOptions.keepsReplacedWallets, let previous,
+            !walletEngineAddressesEqual(previous.address, candidate.address),
+            previous.recordId != candidate.recordId,
+            previous.secretRef != candidate.secretRef {

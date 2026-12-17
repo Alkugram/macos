@@ -3,7 +3,7 @@ meta presentation = "modal"
 meta button = "CollectibleItemInfo.ButtonOpenInfo"
 meta returnKey = "primary"
 meta width = 340
-meta height = 300
+meta height = 360
 meta modalBackground = "card"
 meta background = "card"
 meta analytics = "peer_info.collectible"
@@ -22,7 +22,8 @@ state info = [
     "crypto": "",
     "fiat": "",
     "url": "",
-    "peer": nil
+    "peer": nil,
+    "card": nil
 ] from collectible.info()
 state submitted = false
 
@@ -77,9 +78,19 @@ ScrollView { VStack(spacing: 0, alignment: .leading) {
             : l10n("CollectibleItemInfo.UsernameText", subject, info.date, "🤡", info.crypto, info.fiat)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 20, alignment: .center) {
-                ZStack(alignment: .topLeading) {
-                    Media("lottie:fragment:tint").frame(width: 60, height: 60).color(.accentText)
-                }.padding(leading: 5, top: 7).frame(width: 70, height: 70).background(.accent).cornerRadius(35).accessibility("", role: "none")
+                if info.card != nil {
+                    ZStack(alignment: .center) {
+                        Rect().gradient(colors: [info.card.center, info.card.edge], type: "radial").fillWidth().fillHeight().accessibility(role: "none")
+                        VStack(spacing: 4, alignment: .center) {
+                            Text("@" + info.subject).font(size: 22, weight: .semibold).color("#ffffff").lineLimit(1).textAlign(.center)
+                            Text(info.card.subtitle).font(size: 12).color(info.card.text).lineLimit(1).textAlign(.center)
+                        }.padding(h: 14)
+                    }.frame(height: 110).fillWidth().cornerRadius(16, curve: "continuous").clip().onTap { copySubject() }.id("usernameCard")
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        Media("lottie:fragment:tint").frame(width: 60, height: 60).color(.accentText)
+                    }.padding(leading: 5, top: 7).frame(width: 70, height: 70).background(.accent).cornerRadius(35).accessibility("", role: "none")
+                }
                 Text(headerText).font(size: 13, weight: .medium).color(.text).markdown("bold").textAlign(.center).margin(top: -3)
                     .onLink { copySubject() }.id("header")
                 HStack(spacing: 10, alignment: .center) {
@@ -90,7 +101,7 @@ ScrollView { VStack(spacing: 0, alignment: .leading) {
                     .onLink { copySubject() }.id("info")
             }.pixelCenter("round").fillWidth()
             ImageButton(image: "icon.glassClose", width: 36, height: 36, scale: 1.03).glass(radius: 999).accessibility(l10n("VoiceOver.Common.Close"), role: "button").onTap { ui.done() }.id("dismiss")
-        }.padding(h: 20).fillWidth().id("collectible")
+        }.padding(h: pageInset).fillWidth().id("collectible")
     }
     Spacer().frame(height: 14)
 } }.background(.card).fillHeight()

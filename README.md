@@ -6,7 +6,7 @@
 
 ## Сборка
 
-1. Клонируйте с подмодулями и примените патчи AlkuGram к двум из них:
+1. Клонируйте с подмодулями и примените патчи AlkuGram к трём из них:
    ```
    git clone --recursive https://github.com/Alkugram/macos.git
    cd macos

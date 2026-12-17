@@ -3,8 +3,7 @@ import HTMLBubbles
 import WidgetEngineXPC
 
 func installWidgetEngineService() {
-    let serviceName = WidgetEngineXPC.embeddedServiceName() ?? "com.alkugram.macos.WidgetService"
-    WidgetEngineXPC.install(serviceName: serviceName)
+    WidgetEngineXPC.install(resolvingServiceName: { WidgetEngineXPC.embeddedServiceName() ?? "com.alkugram.macos.WidgetService" })
     HTMLWidgetSnapshot.previewHostFactory = { html, theme, width, options, renderer in
         WidgetEngineXPC.makePreviewHost(html: html, theme: theme, width: width, options: options, renderer: renderer)
     }

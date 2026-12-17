@@ -1,9 +1,9 @@
 import Cocoa
 import WebKit
-import AlertsUI
+import ModalAlerts
+import LockdownDialogs
 import InAppSettings
 import InputDataUI
-import LocalAnimations
 import Localization
 import LockdownMode
 import LoomCore
@@ -12,7 +12,6 @@ import LoomUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramLinks
 import TelegramTheme
 import TGUIKit
 
@@ -62,7 +61,7 @@ enum WebsiteLoomLibrary {
         }
 
         var mainPage = ""
-        if let url = URL(string: state.url), let (address, host) = urlWithoutScheme(from: url),
+        if let url = URL(string: state.url), let (address, host) = BrowserHooks.shared.urlWithoutScheme(url),
            address != host, let scheme = url.scheme {
             mainPage = scheme + "://" + host
         }
@@ -128,6 +127,7 @@ private final class WebsiteSession: NSObject, BrowserPage, WKNavigationDelegate,
 
     private lazy var webView = makeWebView()
     fileprivate lazy var control = WebsiteControl(webView: webView)
+    var findWebView: WKWebView? { webView }
 
     init(context: any AccountContextProtocol, url: String, browser: BrowserLinkManager) {
         self.context = context
@@ -178,10 +178,24 @@ private final class WebsiteSession: NSObject, BrowserPage, WKNavigationDelegate,
         send("menuRequested")
         let menu = ContextMenu()
         for item in LoomMenuItem.parse(screen?.currentState["menu"] ?? .null) {
-            let image = item.icon.flatMap { MenuAnimation(rawValue: $0) }?.value
+            let image = item.icon.flatMap { BrowserHooks.shared.menuIconByName($0) }
             menu.addItem(ContextMenuItem(item.title, handler: { [weak self] in
                 self?.send("menuPicked", [item.reply])
             }, itemImage: image))
+        }
+        if let browser = window as? WebappBrowser {
+            let inFullscreen = browser.isFullScreen
+            menu.addItem(ContextMenuItem(inFullscreen ? L.webApp.exitFullscreen : L.webApp.fullscreen, handler: { [weak browser] in
+                browser?.toggleFullScreen(nil)
+            }, itemImage: BrowserHooks.shared.menuIconByName(inFullscreen ? "menu_collapse" : "menu_expand")))
+        }
+        if let browser = window as? WebappBrowser, !browser.isFullScreen {
+            let english = appCurrentLanguage.languageCode.hasPrefix("en")
+            let large = browser.isBrowserSize
+            let title = large ? (english ? "Compact Window" : "Компактное окно") : (english ? "Browser Window" : "Окно браузера")
+            menu.addItem(ContextMenuItem(title, handler: { [weak browser] in
+                browser?.setBrowserSize(!large)
+            }, itemImage: BrowserHooks.shared.menuIconByName("menu_sharescreen")))
         }
         return menu
     }
@@ -193,6 +207,9 @@ private final class WebsiteSession: NSObject, BrowserPage, WKNavigationDelegate,
     func load() {
         guard !didLoad else { return }
         didLoad = true
+        if WebappBrowser.prefersBrowserSize, let browser = window as? WebappBrowser {
+            browser.setBrowserSize(true, remember: false)
+        }
         MiniAppAgentBridge.register(self)
         guard let url = URL(string: url) else { return }
         if url.isFileURL {
@@ -279,7 +296,7 @@ private final class WebsiteSession: NSObject, BrowserPage, WKNavigationDelegate,
                 webView.go(to: item)
             }
         case "address":
-            guard let address = target.asString, let url = URL(string: explicitUrl(address)) else { return }
+            guard let address = target.asString, let url = URL(string: BrowserHooks.shared.explicitUrl(address)) else { return }
             confirmLockdownCategory(for: window ?? context.window, category: .links, scope: .extended, title: L.inApp.linksOpenLinkTitle, information: url.absoluteString, action: L.inApp.linksOpenLink, blockedInformation: L.lockdown.blockedLinks, useLoomCaption: true) { [weak self] confirmed in
                 if confirmed { self?.webView.load(URLRequest(url: url)) }
             }
