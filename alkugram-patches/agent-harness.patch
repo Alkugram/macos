@@ -44,6 +44,20 @@ index 978b222..430b6a4 100644
                      atLineStart = false
                      continue
                  }
+diff --git a/Packages/LocalAgent/Sources/LocalAgent/DictatorAssets.swift b/Packages/LocalAgent/Sources/LocalAgent/DictatorAssets.swift
+index 894996e..2044628 100644
+--- a/Packages/LocalAgent/Sources/LocalAgent/DictatorAssets.swift
++++ b/Packages/LocalAgent/Sources/LocalAgent/DictatorAssets.swift
+@@ -73,7 +73,8 @@ public enum DictatorAssetSignature {
+     static let productionPublicKey = "1kFPVqhl5OcffO9FgaRP375S+5Lqr6T0mIcXla57QGA="
+ 
+     public static var publicKey: Data? {
+-        let text = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? productionPublicKey
++        // AlkuGram: SUPublicEDKey is AlkuGram's own update key; Dictator assets come from Telegram, signed with Telegram's.
++        let text = productionPublicKey
+         guard let key = Data(base64Encoded: text), key.count == 32 else {
+             return nil
+         }
 diff --git a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift b/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift
 index 3a6ecda..1c2e068 100644
 --- a/Packages/LocalAgent/Sources/LocalAgent/LocalAgentClient.swift
